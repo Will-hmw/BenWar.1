@@ -1,0 +1,15 @@
+# Blueprint Render : décrit le service pour que Render le crée tout seul depuis ton dépôt GitHub.
+services:
+  - type: web
+    name: benwar
+    runtime: node
+    plan: free
+    region: frankfurt            # le plus proche du Bénin ; mets la base Neon dans la même région (AWS Frankfurt)
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health     # ne touche pas la base : Neon peut ainsi s'endormir
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: DATABASE_URL        # à coller dans le tableau de bord Render, jamais dans le code
+        sync: false
