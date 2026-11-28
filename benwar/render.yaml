@@ -5,6 +5,7 @@ services:
     runtime: node
     plan: free
     region: frankfurt            # le plus proche du Bénin ; mets la base Neon dans la même région (AWS Frankfurt)
+    rootDir: benwar              # <--- AJOUTE CETTE LIGNE
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health     # ne touche pas la base : Neon peut ainsi s'endormir
