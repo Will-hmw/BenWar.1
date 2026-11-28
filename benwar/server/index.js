@@ -3,7 +3,7 @@ const http = require("http");
 const express = require("express");
 const { WebSocketServer } = require("ws");
 const { performance } = require("perf_hooks");
-const { WORLD, buildObstacles } = require("./map");
+const { clientMap, DUEL_MAP, MAP_LIST } = require("./map");
 const { TICK_RATE } = require("./room");
 const { Lobby } = require("./lobby");
 const db = require("./db");
@@ -22,8 +22,14 @@ app.use(express.json({ limit: "2kb" }));
 app.use(express.static(path.join(__dirname, "..", "public")));
 app.use("/api", authRouter);
 
-const mapData = { world: WORLD, obstacles: buildObstacles() };
-app.get("/map.json", (req, res) => res.json(mapData));
+// Une carte à la demande : /map.json?id=nuketown (sans id : la carte des duels)
+app.get("/map.json", (req, res) => {
+  const id = req.query.id ? String(req.query.id) : DUEL_MAP;
+  const map = clientMap(id);
+  if (!map) return res.status(404).json({ error: "carte inconnue" });
+  res.set("Cache-Control", "no-cache");
+  res.json(map);
+});
 // /health ne touche volontairement PAS la base : l'hébergeur l'interroge sans cesse, et cela
 // empêcherait la base Neon de se mettre en veille.
 app.get("/health", (req, res) => res.send("ok"));
@@ -117,13 +123,16 @@ wss.on("connection", (ws) => {
         lobby.leaveMatch(ws);
         break;
       case "room_create":
-        lobby.createArena(ws, msg.mode === "team" ? "team" : "ffa");
+        lobby.createArena(ws, msg.mode === "team" ? "team" : "ffa", MAP_LIST.includes(msg.map) ? msg.map : undefined);
         break;
       case "room_join":
         lobby.joinArena(ws, Number(msg.id));
         break;
       case "room_leave":
         lobby.leaveArena(ws);
+        break;
+      case "room_map":
+        lobby.setArenaMap(ws, msg.map);
         break;
       case "room_team":
         lobby.setArenaTeam(ws, Number(msg.team));

@@ -241,12 +241,12 @@ class Lobby {
     return true;
   }
 
-  createArena(ws, mode) {
+  createArena(ws, mode, mapId) {
     if (!this.canEnterArena(ws)) return;
     const arena = new Arena(this.nextArenaId++, mode, {
       onChange: (a) => this.pushArena(a),
       onFinish: (result) => this.recordArena(result),
-    });
+    }, mapId);
     this.arenas.set(arena.id, arena);
     this.enterArena(ws, arena);
   }
@@ -283,6 +283,19 @@ class Lobby {
     if (arena.size === 0) this.arenas.delete(arena.id);
     else this.pushArena(arena);
     this.broadcastOnline();
+  }
+
+  // Le chef de la salle choisit la carte (avant de lancer la partie, donc avant ou pendant les invitations)
+  setArenaMap(ws, mapId) {
+    const arena = ws.arena;
+    if (!arena) return;
+    if (arena.hostId !== ws.pid) {
+      return this.send(ws, { t: "notice", message: "Seul le chef de la salle peut choisir la carte." });
+    }
+    if (!arena.setMap(String(mapId))) {
+      return this.send(ws, { t: "notice", message: "Impossible de changer la carte maintenant." });
+    }
+    this.pushArena(arena);
   }
 
   setArenaTeam(ws, team) {
@@ -338,7 +351,7 @@ class Lobby {
     target.invite = id;
 
     this.send(target, {
-      t: "invited", id, from: ws.user, mode: arena.mode, n: arena.size, max: MAX_PLAYERS, seconds: INVITE_SECONDS,
+      t: "invited", id, from: ws.user, mode: arena.mode, map: arena.map.name, n: arena.size, max: MAX_PLAYERS, seconds: INVITE_SECONDS,
     });
     this.send(ws, { t: "notice", message: `Invitation envoyée à ${target.user.name}.` });
     this.broadcastOnline(); // la personne invitée passe en « Occupé » pour tout le monde

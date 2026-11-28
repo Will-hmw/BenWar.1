@@ -1,8 +1,7 @@
-const { WORLD, buildObstacles } = require("./map");
+const { WORLD, getMap, mapChoices, DEFAULT_MAP } = require("./map");
 const Physics = require("../public/physics"); // mêmes règles de déplacement que le navigateur
 const { TICK_RATE, MAX_HP, RULES } = require("./room");
 
-const obstacles = buildObstacles();
 const { HALF } = Physics;
 const {
   HIT_RADIUS, FIRE_DELAY, BULLET_SPEED, BULLET_RADIUS, MAX_BOUNCES, DAMAGE,
@@ -19,12 +18,21 @@ const FINISH_TICKS = 12 * TICK_RATE;        // temps pour lire le tableau final
 const RESPAWN_TICKS = 3 * TICK_RATE;        // attente avant de réapparaître
 const PROTECT_TICKS = 2 * TICK_RATE;        // invincibilité après une apparition
 
-// Points d'apparition possibles : une grille sur la carte, sans les meubles ni les murs
-const SPAWN_POINTS = [];
-for (let x = 100; x <= WORLD - 100; x += 80) {
-  for (let y = 100; y <= WORLD - 100; y += 80) {
-    if (!Physics.hitsAnyObstacle(obstacles, x, y, HALF + 10)) SPAWN_POINTS.push({ x, y });
+// Points d'apparition de la mêlée générale : une grille sur la zone de jeu de la carte, sans les obstacles.
+// (En équipes, chaque équipe réapparaît dans son camp : voir map.spawns dans map.js.)
+const gridCache = new Map();
+function gridSpawns(map) {
+  if (!gridCache.has(map.id)) {
+    const list = [];
+    const b = map.bounds;
+    for (let x = b.x1 + 20; x <= b.x2 - 20; x += 60) {
+      for (let y = b.y1 + 20; y <= b.y2 - 20; y += 60) {
+        if (!Physics.hitsAnyObstacle(map.obstacles, x, y, HALF + 10)) list.push({ x, y });
+      }
+    }
+    gridCache.set(map.id, list);
   }
+  return gridCache.get(map.id);
 }
 
 // Une salle : on y attend, puis le chef lance la partie.
@@ -33,9 +41,11 @@ for (let x = 100; x <= WORLD - 100; x += 80) {
 class Arena {
   // hooks.onChange(arena) : la liste des joueurs ou la phase a changé (à renvoyer aux joueurs)
   // hooks.onFinish(résultat) : la partie est terminée normalement (à enregistrer)
-  constructor(id, mode, hooks) {
+  constructor(id, mode, hooks, mapId) {
     this.id = id;
     this.mode = mode === "team" ? "team" : "ffa";
+    this.map = getMap(mapId) || getMap(DEFAULT_MAP); // la carte (choisie par le chef dans la salle d'attente)
+    this.obstacles = this.map.obstacles;
     this.hooks = hooks;
     this.players = new Map(); // id du joueur dans la salle -> joueur
     this.nextPlayerId = 1;
@@ -98,6 +108,15 @@ class Arena {
     }
   }
 
+  // Le chef change la carte, seulement dans la salle d'attente. Renvoie false si ce n'est pas possible.
+  setMap(mapId) {
+    const map = getMap(mapId);
+    if (!map || map.id === "maison" || this.phase !== "waiting") return false;
+    this.map = map;
+    this.obstacles = map.obstacles;
+    return true;
+  }
+
   setTeam(id, team) {
     const p = this.players.get(id);
     if (!p || !this.isTeam || this.phase !== "waiting") return false;
@@ -118,7 +137,10 @@ class Arena {
   // Choisit un point loin des ennemis (et pas sur quelqu'un)
   spawn(p) {
     let best = [];
-    for (const pt of SPAWN_POINTS) {
+    // En équipes : le camp de son équipe (comme dans CoD). En mêlée : toute la carte.
+    const campPoints = this.isTeam ? this.map.spawns[p.team] : null;
+    const points = campPoints && campPoints.length ? campPoints : gridSpawns(this.map);
+    for (const pt of points) {
       let minDist = Infinity;
       let taken = false;
       for (const q of this.players.values()) {
@@ -133,7 +155,7 @@ class Arena {
     }
     best.sort((a, b) => b.minDist - a.minDist);
     best = best.slice(0, 6); // les 6 points les plus sûrs, on en tire un au hasard
-    const pick = (best[Math.floor(Math.random() * best.length)] || { pt: SPAWN_POINTS[0] }).pt;
+    const pick = (best[Math.floor(Math.random() * best.length)] || { pt: points[0] }).pt;
 
     p.x = pick.x;
     p.y = pick.y;
@@ -227,7 +249,7 @@ class Arena {
       }
       const m = p.queue.shift();
       p.ack = m.s;
-      Physics.movePlayer(p, m.mx, m.my, obstacles, others);
+      Physics.movePlayer(p, m.mx, m.my, this.obstacles, others);
       steps++;
     }
   }
@@ -269,9 +291,9 @@ class Arena {
     for (const b of this.bullets) {
       // Rebonds : on annule le déplacement et on inverse la vitesse de l'axe
       b.x += b.vx;
-      if (Physics.hitsAnyObstacle(obstacles, b.x, b.y, BULLET_RADIUS)) { b.x -= b.vx; b.vx = -b.vx; b.bounces++; }
+      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.x -= b.vx; b.vx = -b.vx; b.bounces++; }
       b.y += b.vy;
-      if (Physics.hitsAnyObstacle(obstacles, b.x, b.y, BULLET_RADIUS)) { b.y -= b.vy; b.vy = -b.vy; b.bounces++; }
+      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.y -= b.vy; b.vy = -b.vy; b.bounces++; }
 
       if (b.bounces > MAX_BOUNCES) b.dead = true;
       if (b.x < 0 || b.x > WORLD || b.y < 0 || b.y > WORLD) b.dead = true;
@@ -355,6 +377,8 @@ class Arena {
       t: "arena",
       id: this.id,
       mode: this.mode,
+      map: this.map.id,
+      maps: mapChoices(),
       phase: this.phase,
       host: this.hostId,
       me: forPlayer ? forPlayer.id : 0,
@@ -372,6 +396,7 @@ class Arena {
     return {
       id: this.id,
       mode: this.mode,
+      map: this.map.name,
       host: host ? host.name : "?",
       n: this.players.size,
       max: MAX_PLAYERS,
