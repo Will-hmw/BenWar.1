@@ -24,7 +24,8 @@ window.addEventListener("resize", resize);
 resize();
 
 // Lumières
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+scene.add(ambient);
 const sun = new THREE.DirectionalLight(0xffffff, 0.85);
 sun.position.set(1200, 1400, 400);
 sun.target.position.set(WORLD / 2, 0, WORLD / 2);
@@ -37,16 +38,54 @@ sc.left = -1100; sc.right = 1100; sc.top = 1100; sc.bottom = -1100;
 sc.near = 100; sc.far = 3500;
 scene.add(sun);
 
-// Décor, puis obstacles reçus du serveur
-buildScenery(scene);
-let obstacles = []; // aussi utilisés pour prévoir mes déplacements (voir physics.js)
-fetch("/map.json")
-  .then((r) => r.json())
-  .then((map) => {
-    obstacles = map.obstacles;
-    obstacles.forEach((o) => scene.add(obstacleToMesh(o)));
-  })
-  .catch(() => {});
+// ---------- Cartes ----------
+// Chaque carte (sol, obstacles, lumières, ambiance) est demandée au serveur : /map.json?id=...
+// Une carte déjà reçue est gardée en mémoire : on peut en changer instantanément.
+let obstacles = []; // obstacles de la carte courante (aussi utilisés pour prévoir mes déplacements, voir physics.js)
+const mapGroup = new THREE.Group(); // tout le décor de la carte courante
+scene.add(mapGroup);
+const mapCache = new Map();         // id -> carte reçue
+let currentMapId = "";
+let mapTicket = 0;                  // pour ignorer une réponse arrivée trop tard
+
+// Ambiance : ciel, brouillard, lumière ambiante et soleil
+function applyTheme(t) {
+  scene.background = new THREE.Color(t.sky);
+  scene.fog = t.fog ? new THREE.Fog(t.fog, 900, 2600) : null;
+  ambient.color.set(t.ambient[0]);
+  ambient.intensity = t.ambient[1];
+  sun.color.set(t.sun[0]);
+  sun.intensity = t.sun[1];
+  sun.position.set(t.sun[2][0], t.sun[2][1], t.sun[2][2]);
+}
+
+function showMap(map) {
+  currentMapId = map.id;
+  for (const child of [...mapGroup.children]) {
+    mapGroup.remove(child);
+    child.traverse((n) => { if (n.geometry) n.geometry.dispose(); });
+  }
+  obstacles = map.obstacles;
+  applyTheme(map.theme);
+  buildMapScene(mapGroup, map);
+}
+
+// Les données d'une carte (depuis la mémoire, sinon demandées au serveur)
+function getMapData(id) {
+  if (mapCache.has(id)) return Promise.resolve(mapCache.get(id));
+  return fetch("/map.json?id=" + encodeURIComponent(id))
+    .then((r) => { if (!r.ok) throw new Error("carte introuvable"); return r.json(); })
+    .then((map) => { mapCache.set(id, map); return map; });
+}
+
+function loadMap(id) {
+  if (!id || id === currentMapId) return;
+  const ticket = ++mapTicket;
+  getMapData(id)
+    .then((map) => { if (ticket === mapTicket) showMap(map); })
+    .catch(() => {});
+}
+loadMap("maison"); // carte des duels, et décor du salon au démarrage
 
 // ---------- Interface du match ----------
 const gameUi = {
@@ -155,6 +194,7 @@ function countdownSounds(prevPhase, phase, count) {
 }
 
 function beginMatch(slot) {
+  loadMap("maison"); // les duels se jouent dans la maison
   gameMode = "duel";
   myId = slot;
   inMatch = true;
@@ -180,6 +220,7 @@ function beginMatch(slot) {
 
 // Appelé par app.js quand une partie en salle démarre (info = message "arena" du serveur)
 function beginArena(info) {
+  loadMap(info.map); // la carte choisie par le chef de la salle
   gameMode = "arena";
   myId = info.me;
   arenaTeamMode = info.mode === "team";

@@ -69,6 +69,7 @@
 
         <!-- Salle d'attente d'une salle à plusieurs joueurs -->
         <div id="roomScreen" class="screen" hidden>
+          <div class="roomLayout">
             <div class="card wide">
                 <div class="salonHead">
                     <div>
@@ -78,6 +79,10 @@
                     <button id="btnRoomLeave">Quitter la salle</button>
                 </div>
                 <div id="roomPlayers"></div>
+
+                <h2>Carte</h2>
+                <div id="mapList"></div>
+
                 <button id="btnRoomStart" class="primary">Lancer la partie</button>
                 <p id="roomHint" class="muted"></p>
 
@@ -85,6 +90,18 @@
                 <ul id="inviteList" class="rowList"></ul>
                 <p id="inviteHint" class="muted"></p>
             </div>
+
+            <!-- Aperçu de la carte choisie, juste à côté de la salle -->
+            <div class="card mapPanel">
+                <h2>Aperçu de la carte</h2>
+                <canvas id="mapPreview" width="560" height="560"></canvas>
+                <div id="mapName"></div>
+                <p id="mapDesc" class="muted"></p>
+                <p id="mapLegend" class="muted" hidden>
+                    <span class="dot red"></span> Départ équipe rouge &nbsp; <span class="dot blue"></span> Départ équipe bleue
+                </p>
+            </div>
+          </div>
         </div>
 
         <!-- Tableau de bord : statistiques, adversaires, historique des parties -->

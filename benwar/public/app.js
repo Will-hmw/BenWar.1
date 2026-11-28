@@ -32,6 +32,11 @@ const appUi = {
   roomTitle: $("roomTitle"),
   roomSub: $("roomSub"),
   roomPlayers: $("roomPlayers"),
+  mapList: $("mapList"),
+  mapDesc: $("mapDesc"),
+  mapPreview: $("mapPreview"),
+  mapName: $("mapName"),
+  mapLegend: $("mapLegend"),
   btnRoomLeave: $("btnRoomLeave"),
   btnRoomStart: $("btnRoomStart"),
   roomHint: $("roomHint"),
@@ -306,6 +311,8 @@ function handleMessage(msg) {
 
     case "room_left":
       arenaInfo = null;
+      previewKey = "";
+      loadMap("maison"); // décor du salon
       endMatchView();
       appUi.roomScreen.hidden = true;
       appUi.salon.hidden = false;
@@ -350,7 +357,7 @@ function handleMessage(msg) {
       pendingInvite = { id: msg.id, name: msg.from.name };
       toastMode = "invite";
       showCountdownToast(
-        (n) => `${pendingInvite.name} t’invite dans sa salle « ${MODE_LABELS[msg.mode] || msg.mode} » (${msg.n}/${msg.max} joueurs). (${n} s)`,
+        (n) => `${pendingInvite.name} t’invite dans sa salle « ${MODE_LABELS[msg.mode] || msg.mode} » sur ${msg.map || "une carte"} (${msg.n}/${msg.max} joueurs). (${n} s)`,
         msg.seconds,
         { yes: "Rejoindre", no: "Refuser" }
       );
@@ -502,7 +509,7 @@ function renderRooms(list) {
 
     const count = document.createElement("span");
     count.className = "pstatus";
-    count.textContent = `${r.n}/${r.max} · ${PHASE_LABELS[r.phase] || ""}`;
+    count.textContent = `${r.map ? r.map + " · " : ""}${r.n}/${r.max} · ${PHASE_LABELS[r.phase] || ""}`;
 
     // jauge de places : une case allumée par joueur présent
     const slots = document.createElement("div");
@@ -613,6 +620,64 @@ function playerRow(p, info) {
   return row;
 }
 
+// Aperçu vu de dessus de la carte choisie (dessiné avec les données du serveur)
+let previewKey = "";
+function drawMapPreview(canvas, map, showCamps) {
+  const g = canvas.getContext("2d");
+  const size = canvas.width;
+  const k = size / map.world;
+  const css = (c) => (typeof c === "number" ? "#" + c.toString(16).padStart(6, "0") : Array.isArray(c) ? c[0] : c);
+  g.fillStyle = css(map.theme.ground);
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = css(map.theme.floor.a);
+  g.fillRect(0, 0, size, size);
+  for (const p of map.patches || []) {
+    g.fillStyle = css(p.color);
+    g.fillRect(p.x * k, p.y * k, p.w * k, p.h * k);
+  }
+  g.strokeStyle = "rgba(0,0,0,0.5)";
+  g.lineWidth = 1;
+  for (const o of map.obstacles) {
+    g.fillStyle = css(o.color);
+    if (o.type === "barrel" || o.type === "firebarrel" || o.type === "tree") {
+      g.beginPath();
+      g.arc((o.x + o.w / 2) * k, (o.y + o.h / 2) * k, (o.type === "tree" ? 26 : Math.min(o.w, o.h) / 2 + 2) * k, 0, Math.PI * 2);
+      if (o.type === "tree") g.fillStyle = "#2f6a2f";
+      g.fill();
+    } else {
+      g.fillRect(o.x * k, o.y * k, o.w * k, o.h * k);
+      g.strokeRect(o.x * k, o.y * k, o.w * k, o.h * k);
+    }
+  }
+  if (showCamps && map.spawns) {
+    [["#ff4d5e", 0], ["#4d9bff", 1]].forEach(([color, team]) => {
+      for (const p of map.spawns[team] || []) {
+        g.beginPath();
+        g.arc(p.x * k, p.y * k, 7, 0, Math.PI * 2);
+        g.fillStyle = color;
+        g.fill();
+        g.strokeStyle = "#fff";
+        g.lineWidth = 2;
+        g.stroke();
+      }
+    });
+  }
+}
+
+function renderMapPreview(info) {
+  const chosen = info.maps.find((m) => m.id === info.map);
+  appUi.mapName.textContent = chosen ? chosen.name : "";
+  appUi.mapLegend.hidden = info.mode !== "team";
+  const key = info.map + "|" + info.mode;
+  if (key === previewKey) return;
+  previewKey = key;
+  getMapData(info.map)
+    .then((map) => {
+      if (arenaInfo && arenaInfo.map === map.id) drawMapPreview(appUi.mapPreview, map, info.mode === "team");
+    })
+    .catch(() => {});
+}
+
 function renderRoom() {
   const info = arenaInfo;
   if (!info) return;
@@ -654,6 +719,21 @@ function renderRoom() {
     });
     appUi.roomPlayers.replaceChildren(...cols);
   }
+
+  // Choix de la carte : le chef clique, les autres voient le choix (et le décor derrière change tout de suite)
+  loadMap(info.map);
+  renderMapPreview(info);
+  appUi.mapList.replaceChildren(...info.maps.map((m) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mapCard" + (m.id === info.map ? " on" : "");
+    b.textContent = m.name;
+    b.disabled = !amHost;
+    b.addEventListener("click", () => netSend({ t: "room_map", map: m.id }));
+    return b;
+  }));
+  const chosen = info.maps.find((m) => m.id === info.map);
+  appUi.mapDesc.textContent = (chosen ? chosen.desc : "") + (amHost ? "" : " (Le chef choisit la carte.)");
 
   appUi.btnRoomStart.hidden = !amHost;
   appUi.btnRoomStart.disabled = !info.canStart;

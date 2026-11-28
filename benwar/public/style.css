@@ -712,3 +712,38 @@ body.arena #hud .panel.opp { display: none; }
 #bannerTable table { font-size: 15px; }
 #bannerTable th { background: transparent; }
 #bannerTable tr.me td { color: var(--gold); font-weight: 800; }
+
+/* ---------- Salle d'attente : la salle et l'aperçu de la carte côte à côte ---------- */
+.roomLayout {
+    display: flex; flex-wrap: wrap;
+    align-items: flex-start; justify-content: center;
+    gap: 16px;
+    width: 100%; max-width: 1080px;
+    margin: auto;
+}
+.mapPanel { width: min(440px, 100%); }
+.mapPanel canvas {
+    position: static; inset: auto; /* annule le style plein écran du canvas du jeu */
+    display: block; width: 100%; height: auto; aspect-ratio: 1 / 1;
+    background: #05070f;
+    border: 1px solid var(--line);
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.45);
+}
+#mapName { margin-top: 10px; font-size: 20px; font-weight: 800; color: var(--gold); }
+.mapPanel .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1px solid #fff; vertical-align: -1px; }
+.mapPanel .dot.red { background: var(--red); }
+.mapPanel .dot.blue { background: var(--blue); }
+
+/* ---------- Choix de la carte (salle d'attente) ---------- */
+#mapList { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.mapCard {
+    padding: 14px 10px;
+    font-weight: 700; font-size: 15px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    cursor: pointer;
+}
+.mapCard:disabled { cursor: default; opacity: 0.8; }
+.mapCard.on { border-color: var(--gold); box-shadow: 0 0 16px rgba(255, 200, 61, 0.3); background: rgba(255, 200, 61, 0.12); opacity: 1; }
+.mapCard:not(:disabled):not(.on):hover { border-color: var(--gold); }
