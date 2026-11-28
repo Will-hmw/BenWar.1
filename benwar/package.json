@@ -1,7 +1,7 @@
 {
   "name": "benwar",
-  "version": "3.0.0",
-  "description": "BenWar : duel en ligne dans une maison (Three.js + WebSocket)",
+  "version": "4.0.0",
+  "description": "BenWar : duels, mêlée générale et équipes en ligne dans une maison (Three.js + WebSocket)",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

@@ -23,6 +23,25 @@ const appUi = {
   btnHistory: $("btnHistory"),
   btnLogout: $("btnLogout"),
 
+  btnCreateFfa: $("btnCreateFfa"),
+  btnCreateTeam: $("btnCreateTeam"),
+  roomList: $("roomList"),
+  emptyRooms: $("emptyRooms"),
+
+  roomScreen: $("roomScreen"),
+  roomTitle: $("roomTitle"),
+  roomSub: $("roomSub"),
+  roomPlayers: $("roomPlayers"),
+  btnRoomLeave: $("btnRoomLeave"),
+  btnRoomStart: $("btnRoomStart"),
+  roomHint: $("roomHint"),
+  inviteList: $("inviteList"),
+  inviteHint: $("inviteHint"),
+
+  arenaDash: $("arenaDash"),
+  arenaStats: $("arenaStats"),
+  arenaBody: $("arenaBody"),
+
   btnHistoryClose: $("btnHistoryClose"),
   historyStats: $("historyStats"),
   historyBody: $("historyBody"),
@@ -41,8 +60,11 @@ let ws = null;                // la connexion au serveur
 let authMode = "login";       // "login" ou "register"
 let intentionalClose = false; // vrai quand c'est nous qui fermons la connexion
 let onlinePlayers = [];
+let rooms = [];               // salles ouvertes (liste du salon)
+let arenaInfo = null;         // la salle où je suis (message "arena" du serveur)
 let pendingOut = null;        // défi que j'ai envoyé : { id, name }
 let pendingIn = null;         // défi que j'ai reçu : { id, name, goal }
+let pendingInvite = null;     // invitation à rejoindre une salle : { id, name }
 let toastTimer = null;
 let toastCountdown = null;
 
@@ -107,12 +129,18 @@ appUi.toastYes.addEventListener("click", () => {
   if (toastMode === "incoming" && pendingIn) {
     netSend({ t: "respond", id: pendingIn.id, accept: true });
     hideToast();
+  } else if (toastMode === "invite" && pendingInvite) {
+    // on garde pendingInvite : le serveur répond soit par la salle, soit par « salle pleine »
+    netSend({ t: "invite_respond", id: pendingInvite.id, accept: true });
+    hideToast();
   }
 });
 
 appUi.toastNo.addEventListener("click", () => {
   if (toastMode === "incoming" && pendingIn) {
     netSend({ t: "respond", id: pendingIn.id, accept: false });
+  } else if (toastMode === "invite" && pendingInvite) {
+    netSend({ t: "invite_respond", id: pendingInvite.id, accept: false });
   } else if (toastMode === "outgoing" && pendingOut) {
     netSend({ t: "cancel", id: pendingOut.id });
   }
@@ -122,6 +150,7 @@ appUi.toastNo.addEventListener("click", () => {
 function clearChallenges() {
   pendingOut = null;
   pendingIn = null;
+  pendingInvite = null;
   hideToast();
 }
 
@@ -134,15 +163,30 @@ function showAuth(message = "") {
   appUi.auth.hidden = false;
   appUi.salon.hidden = true;
   appUi.historyScreen.hidden = true;
+  appUi.roomScreen.hidden = true;
+  arenaInfo = null;
   appUi.authError.textContent = message;
+}
+
+// ---------- Avatars : initiale + couleur déterminée par le pseudo ----------
+function makeAvatar(name) {
+  const el = document.createElement("span");
+  el.className = "avatar";
+  el.textContent = (name || "?").trim().charAt(0).toUpperCase();
+  let hash = 2166136261; // FNV-1a : bien répartir les couleurs même pour des pseudos courts
+  for (const ch of String(name)) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+  el.style.setProperty("--h", Math.abs(hash) % 360);
+  return el;
 }
 
 function enterSalon(user) {
   me = user;
   appUi.meName.textContent = user.name;
+  appUi.meName.dataset.initial = user.name.trim().charAt(0).toUpperCase();
   appUi.auth.hidden = true;
   appUi.salon.hidden = false;
   renderPlayers([]);
+  renderRooms([]);
   refreshHistory();
   connect();
 }
@@ -226,6 +270,9 @@ async function handleDisconnected() {
   endMatchView();
   clearChallenges();
   renderPlayers([]);
+  renderRooms([]);
+  arenaInfo = null;
+  appUi.roomScreen.hidden = true;
   appUi.salon.hidden = false;
   showToast("Connexion perdue. Reconnexion…", { autoHide: 2500 });
 
@@ -245,6 +292,26 @@ function handleMessage(msg) {
       renderPlayers(msg.players);
       break;
 
+    case "rooms":
+      renderRooms(msg.rooms);
+      break;
+
+    case "arena":
+      onArenaInfo(msg);
+      break;
+
+    case "astate":
+      onArenaState(msg);
+      break;
+
+    case "room_left":
+      arenaInfo = null;
+      endMatchView();
+      appUi.roomScreen.hidden = true;
+      appUi.salon.hidden = false;
+      refreshHistory();
+      break;
+
     case "notice":
       showToast(msg.message, { autoHide: 3500 });
       break;
@@ -262,6 +329,7 @@ function handleMessage(msg) {
       break;
 
     case "challenged":
+      Sound.play("challenge");
       pendingIn = { id: msg.id, name: msg.from.name, goal: msg.goal };
       toastMode = "incoming";
       showCountdownToast(
@@ -277,6 +345,23 @@ function handleMessage(msg) {
       onChallengeEnd(msg);
       break;
 
+    case "invited":
+      Sound.play("challenge");
+      pendingInvite = { id: msg.id, name: msg.from.name };
+      toastMode = "invite";
+      showCountdownToast(
+        (n) => `${pendingInvite.name} t’invite dans sa salle « ${MODE_LABELS[msg.mode] || msg.mode} » (${msg.n}/${msg.max} joueurs). (${n} s)`,
+        msg.seconds,
+        { yes: "Rejoindre", no: "Refuser" }
+      );
+      toastMode = "invite";
+      renderPlayers();
+      break;
+
+    case "invite_end":
+      onInviteEnd(msg);
+      break;
+
     case "joined":
       clearChallenges();
       appUi.salon.hidden = true;
@@ -286,6 +371,10 @@ function handleMessage(msg) {
 
     case "state":
       onGameState(msg);
+      break;
+
+    case "pong":
+      onPong(msg);
       break;
 
     case "match_end":
@@ -329,13 +418,28 @@ function onChallengeEnd(msg) {
   renderPlayers();
 }
 
+// Une invitation reçue se termine (expirée, salle pleine, invitant parti...)
+function onInviteEnd(msg) {
+  if (!pendingInvite || pendingInvite.id !== msg.id) return;
+  const text = {
+    cancelled: `${msg.name} a quitté sa salle : l’invitation n’est plus valable.`,
+    expired: "L’invitation a expiré.",
+    full: "Trop tard : la salle est pleine ou la partie est terminée.",
+  }[msg.reason] || "";
+  pendingInvite = null;
+  if (text) showToast(text, { autoHide: 3500 });
+  else hideToast();
+  renderPlayers();
+}
+
 // ---------- Liste des joueurs en ligne ----------
-const STATUS_LABELS = { free: "Disponible", busy: "Occupé", playing: "En partie" };
+const STATUS_LABELS = { free: "Disponible", busy: "Occupé", playing: "En partie", inroom: "Dans une salle" };
 
 function renderPlayers(players) {
   if (players) onlinePlayers = players;
   const others = onlinePlayers.filter((p) => !me || p.id !== me.id);
-  const iAmFree = !pendingOut && !pendingIn;
+  const iAmFree = !pendingOut && !pendingIn && !pendingInvite;
+  setCreateButtons();
 
   appUi.playerList.replaceChildren();
   appUi.emptyList.hidden = others.length > 0;
@@ -359,9 +463,210 @@ function renderPlayers(players) {
     button.disabled = !(p.status === "free" && iAmFree);
     button.addEventListener("click", () => netSend({ t: "challenge", to: p.id }));
 
-    li.append(dot, name, label, button);
+    li.append(makeAvatar(p.name), name, dot, label, button);
     appUi.playerList.append(li);
   }
+  renderRooms(); // les boutons « Rejoindre » dépendent aussi de mon état (défi en cours ou non)
+  renderInvite(); // la liste d'invitation de la salle d'attente se met à jour en même temps
+}
+
+// ---------- Salles à plusieurs joueurs ----------
+const MODE_LABELS = { ffa: "Mêlée générale", team: "Par équipes" };
+const PHASE_LABELS = { waiting: "En attente", starting: "Démarre…", playing: "En cours", finished: "Terminée" };
+
+function setCreateButtons() {
+  const free = !pendingOut && !pendingIn && !pendingInvite;
+  appUi.btnCreateFfa.disabled = !free;
+  appUi.btnCreateTeam.disabled = !free;
+}
+
+function renderRooms(list) {
+  if (list) rooms = list;
+  appUi.roomList.replaceChildren();
+  appUi.emptyRooms.hidden = rooms.length > 0;
+  const iAmFree = !pendingOut && !pendingIn && !pendingInvite;
+
+  for (const r of rooms) {
+    const li = document.createElement("li");
+    li.className = "room" + (r.mode === "team" ? " team" : "");
+
+    const icon = document.createElement("span");
+    icon.className = "roomIcon";
+    const glyph = document.createElement("span");
+    glyph.textContent = r.mode === "team" ? "⚑" : "✦";
+    icon.append(glyph);
+
+    const name = document.createElement("span");
+    name.className = "pname";
+    name.textContent = `Salle de ${r.host}`; // textContent : un pseudo ne peut jamais injecter du HTML
+
+    const count = document.createElement("span");
+    count.className = "pstatus";
+    count.textContent = `${r.n}/${r.max} · ${PHASE_LABELS[r.phase] || ""}`;
+
+    // jauge de places : une case allumée par joueur présent
+    const slots = document.createElement("div");
+    slots.className = "slots";
+    for (let i = 0; i < r.max; i++) {
+      const s = document.createElement("i");
+      if (i < r.n) s.className = "on";
+      slots.append(s);
+    }
+
+    const main = document.createElement("div");
+    main.className = "roomMain";
+    main.append(name, slots, count);
+
+    const mode = document.createElement("span");
+    mode.className = "tag" + (r.mode === "team" ? " team" : "");
+    mode.textContent = MODE_LABELS[r.mode] || r.mode;
+
+    const button = document.createElement("button");
+    button.textContent = r.phase === "playing" || r.phase === "starting" ? "Rejoindre en cours" : "Rejoindre";
+    button.disabled = !iAmFree || r.n >= r.max || r.phase === "finished";
+    button.addEventListener("click", () => netSend({ t: "room_join", id: r.id }));
+
+    li.append(icon, main, mode, button);
+    appUi.roomList.append(li);
+  }
+}
+
+appUi.btnCreateFfa.addEventListener("click", () => netSend({ t: "room_create", mode: "ffa" }));
+appUi.btnCreateTeam.addEventListener("click", () => netSend({ t: "room_create", mode: "team" }));
+appUi.btnRoomLeave.addEventListener("click", () => netSend({ t: "room_leave" }));
+appUi.btnRoomStart.addEventListener("click", () => netSend({ t: "room_start" }));
+
+// Joueurs en ligne que je peux inviter dans ma salle (affichée dans la salle d'attente)
+function renderInvite() {
+  appUi.inviteList.replaceChildren();
+  if (!arenaInfo) return;
+
+  const full = arenaInfo.players.length >= arenaInfo.max;
+  const inRoom = new Set(arenaInfo.players.map((p) => p.n));
+  const order = { free: 0, busy: 1, inroom: 2, playing: 3 };
+  const candidates = onlinePlayers
+    .filter((p) => (!me || p.id !== me.id) && !inRoom.has(p.name))
+    .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
+
+  if (full) {
+    appUi.inviteHint.textContent = "La salle est pleine : on ne peut plus inviter personne.";
+    appUi.inviteHint.hidden = false;
+    return;
+  }
+  appUi.inviteHint.textContent = "Aucun autre joueur en ligne pour l’instant.";
+  appUi.inviteHint.hidden = candidates.length > 0;
+
+  for (const p of candidates) {
+    const li = document.createElement("li");
+
+    const dot = document.createElement("span");
+    dot.className = "dot " + p.status;
+
+    const name = document.createElement("span");
+    name.className = "pname";
+    name.textContent = p.name; // textContent : un pseudo ne peut jamais injecter du HTML
+
+    const label = document.createElement("span");
+    label.className = "pstatus";
+    label.textContent = STATUS_LABELS[p.status] || "";
+
+    const button = document.createElement("button");
+    button.textContent = "Inviter";
+    button.disabled = p.status !== "free";
+    button.addEventListener("click", () => netSend({ t: "invite", to: p.id }));
+
+    li.append(makeAvatar(p.name), name, dot, label, button);
+    appUi.inviteList.append(li);
+  }
+}
+
+// Le serveur envoie l'état de ma salle : salle d'attente, ou début d'une partie
+function onArenaInfo(info) {
+  arenaInfo = info;
+  clearChallenges();
+  appUi.salon.hidden = true;
+  appUi.historyScreen.hidden = true;
+
+  if (info.phase === "waiting") {
+    endMatchView(); // retour à la salle d'attente après une partie
+    appUi.roomScreen.hidden = false;
+    renderRoom();
+  } else {
+    appUi.roomScreen.hidden = true;
+    if (!inMatch) beginArena(info);
+  }
+}
+
+function playerRow(p, info) {
+  const row = document.createElement("div");
+  row.className = "who" + (p.id === info.me ? " me" : "");
+  const n = document.createElement("span");
+  n.className = "n";
+  n.textContent = p.n;
+  row.append(makeAvatar(p.n), n);
+  if (p.id === info.host) {
+    const crown = document.createElement("span");
+    crown.className = "crown";
+    crown.textContent = "chef";
+    row.append(crown);
+  }
+  return row;
+}
+
+function renderRoom() {
+  const info = arenaInfo;
+  if (!info) return;
+  const isTeam = info.mode === "team";
+  const amHost = info.host === info.me;
+  const mine = info.players.find((p) => p.id === info.me);
+
+  appUi.roomTitle.textContent = MODE_LABELS[info.mode];
+  appUi.roomSub.textContent = `${info.players.length} / ${info.max} joueurs · ${info.minutes} minutes · réapparition après chaque élimination`;
+
+  if (!isTeam) {
+    const col = document.createElement("div");
+    col.className = "col";
+    col.style.width = "100%";
+    const h = document.createElement("h3");
+    h.textContent = "Joueurs";
+    col.append(h, ...info.players.map((p) => playerRow(p, info)));
+    appUi.roomPlayers.replaceChildren(col);
+  } else {
+    const cols = [0, 1].map((team) => {
+      const members = info.players.filter((p) => p.tm === team);
+      const col = document.createElement("div");
+      col.className = "col " + (team === 0 ? "red" : "blue");
+      const h = document.createElement("h3");
+      h.append(document.createTextNode(team === 0 ? "Équipe rouge" : "Équipe bleue"));
+      const count = document.createElement("span");
+      count.textContent = `${members.length}/${info.teamSize}`;
+      h.append(count);
+      col.append(h, ...members.map((p) => playerRow(p, info)));
+
+      if (mine && mine.tm !== team) {
+        const join = document.createElement("button");
+        join.textContent = "Rejoindre cette équipe";
+        join.disabled = members.length >= info.teamSize;
+        join.addEventListener("click", () => netSend({ t: "room_team", team }));
+        col.append(join);
+      }
+      return col;
+    });
+    appUi.roomPlayers.replaceChildren(...cols);
+  }
+
+  appUi.btnRoomStart.hidden = !amHost;
+  appUi.btnRoomStart.disabled = !info.canStart;
+  if (amHost) {
+    appUi.roomHint.textContent = info.canStart
+      ? "Tu es le chef de la salle : lance la partie quand tout le monde est prêt. D’autres joueurs peuvent aussi rejoindre en cours de partie."
+      : isTeam
+        ? "Il faut au moins un joueur dans chaque équipe pour lancer la partie."
+        : "Il faut au moins 2 joueurs pour lancer la partie. Invite un ami : la salle apparaît dans son salon.";
+  } else {
+    appUi.roomHint.textContent = "Le chef de la salle va lancer la partie.";
+  }
+  renderInvite();
 }
 
 // ---------- Historique ----------
@@ -415,9 +720,11 @@ function renderHistory(data) {
     statBox(stats.avgDuration ? formatDuration(stats.avgDuration) : "–", "Durée moyenne")
   );
 
+  const arenaPlayed = data.arena && data.arena.stats.played > 0;
   const empty = matches.length === 0;
   appUi.dashBody.hidden = empty;
-  appUi.historyEmpty.hidden = !empty;
+  appUi.historyEmpty.hidden = !(empty && !arenaPlayed);
+  renderArenaHistory(data.arena);
 
   // Le face-à-face avec chaque adversaire
   appUi.opponentsBody.replaceChildren();
@@ -452,6 +759,41 @@ function renderHistory(data) {
 
     tr.append(cell(formatDate(m.playedAt)), cell(m.opponent), score, result);
     appUi.historyBody.append(tr);
+  }
+}
+
+function renderArenaHistory(arena) {
+  const has = !!arena && arena.stats.played > 0;
+  appUi.arenaDash.hidden = !has;
+  if (!has) return;
+  const st = arena.stats;
+
+  appUi.arenaStats.replaceChildren(
+    statBox(st.played, "Parties"),
+    statBox(st.wins, "Victoires"),
+    statBox(`${st.kills} – ${st.deaths}`, "Élim. – Morts"),
+    statBox(st.ratio, "Ratio élim./mort")
+  );
+
+  appUi.arenaBody.replaceChildren();
+  for (const m of arena.matches) {
+    const tr = document.createElement("tr");
+
+    const result = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = "badge " + (m.won ? "win" : "loss");
+    badge.textContent = m.won ? "Victoire" : "Défaite";
+    result.append(badge);
+
+    const rank = m.mode === "ffa" ? `${m.rank}ᵉ / ${m.players}` : m.team === 0 ? "Rouge" : "Bleu";
+    tr.append(
+      cell(formatDate(m.playedAt)),
+      cell(MODE_LABELS[m.mode] || m.mode),
+      cell(`${m.kills} – ${m.deaths}`, "score"),
+      cell(rank),
+      result
+    );
+    appUi.arenaBody.append(tr);
   }
 }
 

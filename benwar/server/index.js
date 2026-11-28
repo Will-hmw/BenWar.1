@@ -95,6 +95,11 @@ wss.on("connection", (ws) => {
     switch (msg.t) {
       case "input":
         if (ws.room) ws.room.setInput(ws.slot, msg);
+        else if (ws.arena) ws.arena.setInput(ws.pid, msg);
+        break;
+      case "ping":
+        // Le client mesure son ping : on lui renvoie tout de suite le nombre qu'il a envoyé
+        if (Number.isFinite(msg.c) && ws.readyState === 1) ws.send(JSON.stringify({ t: "pong", c: msg.c }));
         break;
       case "challenge":
         lobby.challenge(ws, Number(msg.to));
@@ -110,6 +115,27 @@ wss.on("connection", (ws) => {
         break;
       case "leave":
         lobby.leaveMatch(ws);
+        break;
+      case "room_create":
+        lobby.createArena(ws, msg.mode === "team" ? "team" : "ffa");
+        break;
+      case "room_join":
+        lobby.joinArena(ws, Number(msg.id));
+        break;
+      case "room_leave":
+        lobby.leaveArena(ws);
+        break;
+      case "room_team":
+        lobby.setArenaTeam(ws, Number(msg.team));
+        break;
+      case "room_start":
+        lobby.startArena(ws);
+        break;
+      case "invite":
+        lobby.invite(ws, Number(msg.to));
+        break;
+      case "invite_respond":
+        lobby.respondInvite(ws, Number(msg.id), !!msg.accept);
         break;
     }
   });
@@ -137,21 +163,25 @@ setInterval(() => {
 
 // ---------- Boucle de jeu à pas fixe : exactement 60 ticks par seconde ----------
 const STEP = 1000 / TICK_RATE;
+const TICKS_PER_SEND = 2; // le jeu tourne à 60 ticks/s, mais on n'envoie l'état que 30 fois par seconde (moitié moins de trafic)
 let last = performance.now();
 let acc = 0;
+let sinceSend = 0;
 
 setInterval(() => {
   const now = performance.now();
   acc = Math.min(acc + (now - last), 250);
   last = now;
 
-  let stepped = false;
   while (acc >= STEP) {
     acc -= STEP;
-    stepped = true;
     lobby.tick();
+    sinceSend++;
   }
-  if (stepped) lobby.sendStates();
+  if (sinceSend >= TICKS_PER_SEND) {
+    sinceSend = 0;
+    lobby.sendStates();
+  }
 }, 8);
 
 // On prépare la base AVANT d'ouvrir le serveur, pour ne jamais recevoir une requête sans tables

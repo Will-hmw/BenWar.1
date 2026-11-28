@@ -3,8 +3,15 @@
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+        <meta name="theme-color" content="#070914">
+        <meta name="mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
         <title>BenWar</title>
         <link rel="icon" type="image/svg+xml" href="favicon.svg">
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
         <link rel="stylesheet" href="style.css">
     </head>
     <body>
@@ -15,7 +22,7 @@
             <div class="card">
                 <img class="logo" src="favicon.svg" alt="">
                 <h1>BenWar</h1>
-                <p class="tagline">Un duel en ligne dans la grande maison. Crée ton compte, défie un joueur, suis tes parties.</p>
+                <p class="tagline">Combats en ligne dans la grande maison : duel, mêlée générale ou par équipes. Crée ton compte et suis tes parties.</p>
 
                 <div class="tabs">
                     <button id="tabLogin" class="active">Connexion</button>
@@ -45,9 +52,38 @@
                     </div>
                 </div>
 
-                <h2>Joueurs en ligne</h2>
+                <h2>Salles de jeu</h2>
+                <p class="muted">Jusqu’à 10 joueurs, 5 minutes, on réapparaît après chaque élimination. Le meilleur score gagne.</p>
+                <div class="createRow">
+                    <button id="btnCreateFfa" class="primary">Créer une mêlée générale</button>
+                    <button id="btnCreateTeam" class="primary">Créer une salle par équipes</button>
+                </div>
+                <ul id="roomList" class="rowList"></ul>
+                <p id="emptyRooms" class="muted">Aucune salle ouverte pour l’instant. Crée-en une et invite tes amis !</p>
+
+                <h2>Joueurs en ligne (duel 1 contre 1)</h2>
                 <ul id="playerList"></ul>
                 <p id="emptyList" class="muted">Aucun autre joueur en ligne pour l’instant. Partage le lien du jeu avec un ami : dès qu’il se connecte, il apparaît ici.</p>
+            </div>
+        </div>
+
+        <!-- Salle d'attente d'une salle à plusieurs joueurs -->
+        <div id="roomScreen" class="screen" hidden>
+            <div class="card wide">
+                <div class="salonHead">
+                    <div>
+                        <div class="meName" id="roomTitle"></div>
+                        <div class="meStats" id="roomSub"></div>
+                    </div>
+                    <button id="btnRoomLeave">Quitter la salle</button>
+                </div>
+                <div id="roomPlayers"></div>
+                <button id="btnRoomStart" class="primary">Lancer la partie</button>
+                <p id="roomHint" class="muted"></p>
+
+                <h2>Inviter un joueur en ligne</h2>
+                <ul id="inviteList" class="rowList"></ul>
+                <p id="inviteHint" class="muted"></p>
             </div>
         </div>
 
@@ -82,7 +118,19 @@
                         </table>
                     </div>
                 </div>
-                <p id="historyEmpty" class="muted" hidden>Tu n’as pas encore joué de partie. Défie un joueur depuis le salon.</p>
+                <div id="arenaDash" class="dashBody" hidden>
+                    <h3>Salles à plusieurs joueurs</h3>
+                    <div class="statsRow" id="arenaStats"></div>
+                    <div class="tableWrap">
+                        <table>
+                            <thead>
+                                <tr><th>Date</th><th>Mode</th><th>Élim. – Morts</th><th>Rang</th><th>Résultat</th></tr>
+                            </thead>
+                            <tbody id="arenaBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <p id="historyEmpty" class="muted" hidden>Tu n’as pas encore joué de partie. Rejoins une salle ou défie un joueur depuis le salon.</p>
             </div>
         </div>
 
@@ -106,7 +154,18 @@
                 <div class="wins" id="winsMe"></div>
             </div>
 
-            <button id="btnQuit">Quitter</button>
+            <div class="hudButtons">
+                <button id="btnQuit">Quitter</button>
+                <button id="btnFullscreen" hidden>Plein écran</button>
+            </div>
+
+            <div id="ping">Ping …</div>
+
+            <!-- Éléments réservés aux salles à plusieurs joueurs -->
+            <div id="aTop" class="arenaOnly"><div id="aScores"></div><div id="aTimer">5:00</div></div>
+            <div id="aBoard" class="arenaOnly"></div>
+            <div id="aFeed" class="arenaOnly"></div>
+            <div id="aRespawn" hidden></div>
 
             <div class="panel opp">
                 <div class="head">
@@ -118,10 +177,14 @@
             </div>
         </div>
 
+        <!-- Noms au-dessus des joueurs (salles à plusieurs) -->
+        <div id="tags"></div>
+
         <!-- Messages : compte à rebours, fin de manche, fin de match -->
         <div id="banner" hidden>
             <div class="title" id="bannerTitle"></div>
             <div class="sub" id="bannerSub"></div>
+            <div id="bannerTable" hidden></div>
             <button id="bannerCancel" hidden>Annuler la partie</button>
             <button id="bannerBtn" hidden>Retour au salon</button>
         </div>
@@ -133,6 +196,9 @@
             <span><b>Clic</b> ou <b>Espace</b> : tirer</span>
         </div>
 
+        <!-- Rappel affiché quelques secondes sur téléphone tenu à la verticale -->
+        <div id="rotateHint">↻ Tourne ton téléphone en mode paysage pour mieux jouer</div>
+
         <!-- Commandes tactiles (téléphone) -->
         <div id="touch">
             <div class="stick" id="stickMove"><div class="base"></div><div class="knob"></div></div>
@@ -140,9 +206,12 @@
         </div>
 
         <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+        <script src="audio.js"></script>
+        <script src="physics.js"></script>
         <script src="character.js"></script>
         <script src="world.js"></script>
         <script src="controls.js"></script>
+        <script src="mobile.js"></script>
         <script src="game.js"></script>
         <script src="app.js"></script>
     </body>

@@ -1,4 +1,5 @@
 const { WORLD, buildObstacles } = require("./map");
+const Physics = require("../public/physics"); // règles de déplacement partagées avec le navigateur
 
 // Les obstacles ne changent jamais : tous les matchs les partagent.
 const obstacles = buildObstacles();
@@ -7,8 +8,7 @@ const obstacles = buildObstacles();
 const TICK_RATE = 60;           // mises à jour par seconde
 const WINS_TO_WIN = 3;          // il faut gagner 3 manches pour gagner le match
 const MAX_HP = 100;
-const SPEED = 3;                // pixels par tick
-const HALF = 14;                // demi-côté de la boîte de collision (murs)
+const { SPEED, HALF } = Physics; // vitesse (pixels par tick) et demi-côté de collision : voir public/physics.js
 const HIT_RADIUS = 16;          // rayon où les balles touchent un joueur
 const FIRE_DELAY = 14;          // ticks entre deux tirs
 const BULLET_SPEED = 10;
@@ -20,21 +20,21 @@ const COUNTDOWN_TICKS = 3 * TICK_RATE;   // compte à rebours avant chaque manch
 const ROUND_OVER_TICKS = 3 * TICK_RATE;  // pause après une manche
 const FINISH_TICKS = 12 * TICK_RATE;     // temps pour voir le résultat final
 
+// File d'attente des commandes de déplacement : le client en envoie une par tick (60 par seconde),
+// le serveur en applique une par tick. Ça empêche un joueur de tricher en envoyant trop de commandes.
+const MAX_QUEUE = 8;             // au-delà, les plus anciennes commandes sont oubliées
+const CATCHUP_QUEUE = 2;         // si la file dépasse ça (réseau en retard), on rattrape avec un pas de plus...
+const CATCHUP_RATE = 1 / 20;     // ...mais seulement dans la limite de ce crédit (5 % de vitesse en plus au maximum)
+const CATCHUP_CAP = 4;           // crédit maximum de pas de rattrapage
+
 // Positions de départ symétriques, face à face
 const SPAWNS = [
   { x: 250, y: 420, angle: 0.6 },
   { x: WORLD - 250, y: WORLD - 420, angle: 0.6 + Math.PI },
 ];
 
-function hitsRect(o, cx, cy, half) {
-  return (
-    cx + half > o.x && cx - half < o.x + o.w &&
-    cy + half > o.y && cy - half < o.y + o.h
-  );
-}
-
 function hitsAnyObstacle(cx, cy, half) {
-  return obstacles.some((o) => hitsRect(o, cx, cy, half));
+  return Physics.hitsAnyObstacle(obstacles, cx, cy, half);
 }
 
 // Un match entre deux joueurs.
@@ -51,7 +51,11 @@ class Room {
       gone: false, // true quand le joueur a quitté le match
       wins: 0,     // manches gagnées
       x: 0, y: 0, angle: 0, hp: MAX_HP, cooldown: 0,
-      input: { mx: 0, my: 0, a: 0, f: false },
+      input: { a: 0, f: false }, // visée et tir : on garde toujours la dernière valeur reçue
+      queue: [],     // commandes de déplacement en attente : { s: numéro, mx, my }
+      lastSeq: 0,    // numéro de la dernière commande acceptée
+      ack: 0,        // numéro de la dernière commande appliquée (renvoyé au client)
+      extra: 0,      // crédit de rattrapage
     }));
     this.onFinish = onFinish;
     this.bullets = [];
@@ -74,6 +78,8 @@ class Room {
     p.input.a = s.angle;
     p.hp = MAX_HP;
     p.cooldown = 0;
+    p.queue.length = 0;
+    p.extra = 0;
   }
 
   // first = vrai pour le tout premier décompte du match : c'est le seul où l'on peut annuler
@@ -97,14 +103,22 @@ class Room {
   }
 
   // Valide ce que le client envoie : on ne fait jamais confiance au client
+  // Message : { s: numéro de commande, mx, my: déplacement (-1 à 1), a: angle de visée, f: tir }
   setInput(slot, msg) {
     const p = this.slots[slot];
     if (!p || p.gone) return;
     const clamp1 = (v) => (Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
-    p.input.mx = clamp1(msg.mx);
-    p.input.my = clamp1(msg.my);
+
+    // Visée et tir : toujours la dernière valeur reçue
     if (Number.isFinite(msg.a)) p.input.a = msg.a;
     p.input.f = !!msg.f;
+
+    // Déplacement : mis en file, seulement pendant la manche, et seulement si le numéro avance
+    if (this.phase !== "playing") return;
+    if (!Number.isInteger(msg.s) || msg.s <= p.lastSeq) return;
+    p.lastSeq = msg.s;
+    p.queue.push({ s: msg.s, mx: clamp1(msg.mx), my: clamp1(msg.my) });
+    while (p.queue.length > MAX_QUEUE) p.queue.shift();
   }
 
   // Un joueur quitte : s'il part pendant le match, il perd par abandon
@@ -118,6 +132,7 @@ class Room {
     if (this.phase === "finished") return;
     this.phase = "finished";
     this.timer = FINISH_TICKS;
+    this.slots.forEach((p) => (p.queue.length = 0));
     this.matchWinner = winnerSlot;
     this.forfeit = forfeit;
     this.bullets = [];
@@ -151,26 +166,23 @@ class Room {
     this.step();
   }
 
-  movePlayer(slot) {
+  // Applique les commandes de déplacement reçues : une par tick, plus une de rattrapage si on a pris du retard
+  consumeMoves(slot) {
     const p = this.slots[slot];
     const other = this.slots[1 - slot];
 
-    let mx = p.input.mx;
-    let my = p.input.my;
-    const len = Math.hypot(mx, my);
-    if (len > 1) { mx /= len; my /= len; } // pas plus vite en diagonale
-
-    const blocked = () =>
-      hitsAnyObstacle(p.x, p.y, HALF) ||
-      (Math.abs(p.x - other.x) < HALF * 2 && Math.abs(p.y - other.y) < HALF * 2);
-
-    // Axe X puis axe Y séparément, pour glisser le long des murs
-    const dx = mx * SPEED;
-    const dy = my * SPEED;
-    p.x += dx;
-    if (blocked()) p.x -= dx;
-    p.y += dy;
-    if (blocked()) p.y -= dy;
+    p.extra = Math.min(CATCHUP_CAP, p.extra + CATCHUP_RATE);
+    let steps = 0;
+    while (p.queue.length && steps < 2) {
+      if (steps === 1) {
+        if (p.queue.length <= CATCHUP_QUEUE || p.extra < 1) break;
+        p.extra -= 1;
+      }
+      const m = p.queue.shift();
+      p.ack = m.s;
+      Physics.movePlayer(p, m.mx, m.my, obstacles, other);
+      steps++;
+    }
   }
 
   fire(p, slot) {
@@ -190,7 +202,7 @@ class Room {
 
   step() {
     this.slots.forEach((p, i) => {
-      this.movePlayer(i);
+      this.consumeMoves(i);
       if (p.cooldown > 0) p.cooldown--;
       if (p.input.f && p.cooldown <= 0) this.fire(p, i);
     });
@@ -261,11 +273,17 @@ class Room {
       ff: this.forfeit ? 1 : 0,
       players: this.slots.map((p) => ({
         x: r1(p.x), y: r1(p.y), a: Math.round(p.angle * 1000) / 1000,
-        hp: p.hp, n: p.name, w: p.wins,
+        hp: p.hp, n: p.name, w: p.wins, k: p.ack,
       })),
       bullets: this.bullets.map((b) => [b.id, r1(b.x), r1(b.y), b.owner]),
     });
   }
 }
 
-module.exports = { Room, TICK_RATE, WINS_TO_WIN, MAX_HP, STARTING_TICKS };
+// Réglages de tir partagés avec les salles à plusieurs (server/arena.js)
+const RULES = {
+  HIT_RADIUS, FIRE_DELAY, BULLET_SPEED, BULLET_RADIUS, MAX_BOUNCES, DAMAGE,
+  MAX_QUEUE, CATCHUP_QUEUE, CATCHUP_RATE, CATCHUP_CAP,
+};
+
+module.exports = { Room, TICK_RATE, WINS_TO_WIN, MAX_HP, STARTING_TICKS, RULES };

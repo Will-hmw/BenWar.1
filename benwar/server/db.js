@@ -106,6 +106,23 @@ const SCHEMA_POSTGRES = `
   );
   CREATE INDEX IF NOT EXISTS idx_matches_p1 ON matches(p1_id, played_at);
   CREATE INDEX IF NOT EXISTS idx_matches_p2 ON matches(p2_id, played_at);
+
+  -- Parties en salle (mêlée générale ou équipes) : une ligne par joueur et par partie
+  CREATE TABLE IF NOT EXISTS arena_results (
+    id        SERIAL PRIMARY KEY,
+    game_key  TEXT NOT NULL,
+    user_id   INTEGER NOT NULL REFERENCES users(id),
+    mode      TEXT NOT NULL,
+    team      INTEGER NOT NULL,
+    kills     INTEGER NOT NULL,
+    deaths    INTEGER NOT NULL,
+    rank      INTEGER NOT NULL,
+    won       INTEGER NOT NULL,
+    players   INTEGER NOT NULL,
+    duration  INTEGER NOT NULL DEFAULT 0,
+    played_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_arena_user ON arena_results(user_id, played_at);
 `;
 
 // Identique à l'ancienne base : un fichier SQLite déjà créé continue de fonctionner
@@ -139,6 +156,22 @@ const SCHEMA_SQLITE = `
   );
   CREATE INDEX IF NOT EXISTS idx_matches_p1 ON matches(p1_id, played_at);
   CREATE INDEX IF NOT EXISTS idx_matches_p2 ON matches(p2_id, played_at);
+
+  CREATE TABLE IF NOT EXISTS arena_results (
+    id        INTEGER PRIMARY KEY,
+    game_key  TEXT NOT NULL,
+    user_id   INTEGER NOT NULL REFERENCES users(id),
+    mode      TEXT NOT NULL,
+    team      INTEGER NOT NULL,
+    kills     INTEGER NOT NULL,
+    deaths    INTEGER NOT NULL,
+    rank      INTEGER NOT NULL,
+    won       INTEGER NOT NULL,
+    players   INTEGER NOT NULL,
+    duration  INTEGER NOT NULL DEFAULT 0,
+    played_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_arena_user ON arena_results(user_id, played_at);
 `;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -256,6 +289,58 @@ async function getHistory(userId, limit = 50) {
   });
 }
 
+// ---------- Parties en salle ----------
+// result : { mode, seconds, count, players: [{ userId, team, kills, deaths, rank, won }] }
+// Une ligne par joueur. Chaque ligne est réessayée seule : un échec ne perd pas les autres.
+async function saveArenaMatch(result) {
+  const key = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  const playedAt = Date.now();
+  for (const p of result.players) {
+    const params = [key, p.userId, result.mode, p.team, p.kills, p.deaths, p.rank, p.won ? 1 : 0, result.count, result.seconds, playedAt];
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await query(
+          `INSERT INTO arena_results (game_key, user_id, mode, team, kills, deaths, rank, won, players, duration, played_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          params
+        );
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        await sleep(1500 * attempt);
+      }
+    }
+    if (lastErr) console.error("Résultat de salle non enregistré pour le joueur", p.userId, lastErr.message);
+  }
+}
+
+// Statistiques et dernières parties en salle d'un joueur
+async function getArenaDashboard(userId, lastCount = 20) {
+  const rows = await query(
+    `SELECT mode, team, kills, deaths, rank, won, players, duration, played_at
+     FROM arena_results WHERE user_id = $1
+     ORDER BY played_at DESC, id DESC LIMIT $2`,
+    [userId, 500]
+  );
+  const stats = { played: rows.length, wins: 0, kills: 0, deaths: 0, bestKills: 0, ratio: 0 };
+  for (const r of rows) {
+    if (r.won) stats.wins++;
+    stats.kills += r.kills;
+    stats.deaths += r.deaths;
+    if (r.kills > stats.bestKills) stats.bestKills = r.kills;
+  }
+  stats.ratio = stats.deaths ? Math.round((stats.kills / stats.deaths) * 100) / 100 : stats.kills;
+  return {
+    stats,
+    matches: rows.slice(0, lastCount).map((r) => ({
+      mode: r.mode, team: r.team, kills: r.kills, deaths: r.deaths, rank: r.rank,
+      won: !!r.won, players: r.players, duration: r.duration, playedAt: r.played_at,
+    })),
+  };
+}
+
 // Tout ce qu'affiche le tableau de bord : statistiques, face-à-face par adversaire, dernières parties.
 // `all` va de la partie la plus récente à la plus ancienne.
 async function getDashboard(userId, lastCount = 50) {
@@ -321,6 +406,7 @@ async function getDashboard(userId, lastCount = 50) {
     stats,
     opponents: [...opponents.values()].sort((a, b) => b.played - a.played || b.lastPlayedAt - a.lastPlayedAt),
     matches: all.slice(0, lastCount),
+    arena: await getArenaDashboard(userId),
   };
 }
 
@@ -328,5 +414,5 @@ module.exports = {
   init, usePostgres, isUniqueViolation,
   getUserByName, createUser,
   createSession, getSessionUser, deleteSession,
-  saveMatch, getHistory, getDashboard,
+  saveMatch, getHistory, getDashboard, saveArenaMatch, getArenaDashboard,
 };

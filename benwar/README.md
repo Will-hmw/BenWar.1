@@ -1,7 +1,8 @@
 # BenWar
 
-Duel en ligne en 3D dans une grande maison. Chaque joueur a son compte, voit les joueurs en ligne,
-défie qui il veut et suit ses parties dans son tableau de bord.
+Combats en ligne en 3D dans une grande maison : **duel 1 contre 1**, ou **salles jusqu'à 10 joueurs** en
+**mêlée générale** (chacun pour soi) ou **par équipes** (rouge contre bleu), comme dans Call of Duty.
+Chaque joueur a son compte, voit les joueurs en ligne et les salles ouvertes, et suit ses parties dans son tableau de bord.
 
 ## Lancer le jeu
 
@@ -30,8 +31,53 @@ puis crée deux comptes : un compte = un joueur.
 6. **Tableau de bord** : statistiques (parties, victoires, séries, manches, durée moyenne), face-à-face avec
    chaque adversaire, et historique des dernières parties.
 
+### Salles à plusieurs joueurs
+
+1. Depuis le salon, **« Créer une mêlée générale »** ou **« Créer une salle par équipes »**. Les salles ouvertes de tous les
+   joueurs apparaissent dans la liste, avec leur mode, le nombre de joueurs (max. 10) et leur état.
+2. **Salle d'attente** : le créateur est le *chef*. En mode équipes, les joueurs sont répartis automatiquement (équipe la moins
+   remplie) et chacun peut changer d'équipe (5 joueurs maximum par équipe). Le chef lance la partie : il faut au moins
+   2 joueurs, et au moins un joueur dans chaque équipe en mode équipes.
+3. **Partie de 5 minutes**, après un décompte de 5 secondes. Une élimination = 1 point (pour le joueur, et pour son équipe en
+   mode équipes). Le **meilleur score gagne** (mêlée : le plus d'éliminations, à égalité le moins de morts ; équipes : le
+   plus gros score d'équipe, sinon égalité).
+4. **Réapparition** 3 secondes après une élimination, sur un point éloigné des ennemis, avec 2 secondes de protection
+   (le personnage clignote). Pas de tir ami : les balles ne blessent ni le tireur ni ses coéquipiers.
+5. On peut **rejoindre une partie en cours**. Si un joueur quitte, rien ne se passe, sauf s'il ne reste plus d'adversaire :
+   la partie s'arrête alors et n'est pas enregistrée.
+6. À la fin, un tableau des scores s'affiche, puis tout le monde revient dans la salle d'attente pour rejouer.
+   Les résultats (éliminations, morts, rang, victoire) vont dans le **tableau de bord**, section « Salles à plusieurs joueurs ».
+
+Pendant la partie : le classement (top 5 + toi), le chrono, les scores d'équipe et le fil des éliminations s'affichent à l'écran,
+et chaque joueur a son nom et sa barre de vie au-dessus de lui. En mêlée générale, tu es en bleu et les autres en rouge.
+
+Réglages de jeu (haut de `server/arena.js`) : `MAX_PLAYERS`, `MATCH_SECONDS` (durée), `RESPAWN_TICKS`, `PROTECT_TICKS`.
+Les dégâts et la cadence de tir sont ceux du duel (`server/room.js`).
+
 Commandes : **ZQSD** ou flèches pour bouger, **souris** pour viser, **clic** ou **Espace** pour tirer.
-Sur téléphone : joystick gauche pour bouger, joystick droit pour viser et tirer.
+Sur téléphone : joystick gauche pour bouger, joystick droit pour viser et tirer. Le bouton **Plein écran**
+(en haut, à côté de « Quitter ») apparaît là où le navigateur le permet, et l'écran reste allumé pendant un match.
+Sur iPhone, Safari n'offre pas de plein écran : utilise *Partager → Sur l'écran d'accueil*, puis lance BenWar
+depuis cette icône.
+
+## Fluidité du jeu (réseau)
+
+Entre le Bénin et un serveur en Europe, un message met facilement 100 ms ou plus à faire l'aller-retour.
+Si ton personnage attendait la réponse du serveur pour bouger, il aurait toujours un retard visible. Trois
+techniques règlent ça, toutes dans le code :
+
+- **Prédiction** : ton navigateur applique tout de suite tes déplacements, avec **exactement les mêmes règles**
+  que le serveur, parce que les deux utilisent le même fichier `public/physics.js`. Chaque commande est numérotée.
+  Le serveur confirme le dernier numéro qu'il a appliqué ; ton navigateur rejoue alors les commandes pas encore
+  confirmées et corrige en douceur s'il y a un écart (collision avec l'adversaire par exemple).
+- **Interpolation** : l'adversaire et ses balles sont affichés 100 ms dans le passé, toujours entre deux états
+  connus du serveur, donc leur mouvement est fluide même si un paquet arrive en retard.
+- **30 états par seconde** au lieu de 60 : deux fois moins de trafic. Le jeu, lui, calcule toujours 60 ticks par
+  seconde. Réglage : `TICKS_PER_SEND` dans `server/index.js`.
+
+Le serveur ne fait jamais confiance au client : il applique au plus une commande par tick (un joueur qui en
+envoie deux fois trop vite ne va pas plus vite, à 5 % près), et ignore les numéros qui n'avancent pas.
+Le **ping** s'affiche en bas de l'écran pendant un match : vert sous 90 ms, orange sous 180 ms, rouge au-delà.
 
 ## Les personnages
 
@@ -46,17 +92,20 @@ Tout est dans `public/character.js`.
 benwar/
 ├── package.json, render.yaml, .env.example
 ├── server/                 le serveur (la seule source de vérité)
-│   ├── index.js            serveur web + WebSocket + boucle de jeu à 60 ticks/s
+│   ├── index.js            serveur web + WebSocket + boucle de jeu à 60 ticks/s (états envoyés à 30/s)
 │   ├── auth.js             inscription, connexion, sessions, tableau de bord (/api/...)
-│   ├── db.js               base de données (PostgreSQL en ligne, SQLite en local) : comptes, sessions, matchs, statistiques
-│   ├── lobby.js            joueurs en ligne, défis, création et annulation des matchs
-│   ├── room.js             un match : décompte, manches, déplacements, balles, dégâts
+│   ├── db.js               base de données (PostgreSQL en ligne, SQLite en local) : comptes, sessions, matchs, parties en salle, statistiques
+│   ├── lobby.js            joueurs en ligne, défis, salles à plusieurs joueurs, création et annulation des matchs
+│   ├── room.js             un duel : décompte, manches, commandes de déplacement, balles, dégâts
+│   ├── arena.js            une salle à plusieurs joueurs : équipes, chrono, éliminations, réapparition, résultats
 │   └── map.js              la maison (murs et meubles)
 └── public/                 ce que le navigateur charge
     ├── index.html, style.css, favicon.svg
     ├── app.js              comptes, salon, défis, tableau de bord
-    ├── game.js             rendu 3D du match, barres de vie, décompte, envoi des commandes
+    ├── game.js             rendu 3D du match, prédiction, interpolation, ping, barres de vie, décompte
+    ├── physics.js          règles de déplacement PARTAGÉES par le serveur et le navigateur
     ├── controls.js         clavier, souris, joysticks tactiles
+    ├── mobile.js           plein écran, écran toujours allumé pendant un match
     ├── world.js            sol, murs et meubles en 3D
     └── character.js        la guerrière en 3D et son animation
 ```
