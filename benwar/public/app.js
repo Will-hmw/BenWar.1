@@ -35,6 +35,9 @@ const appUi = {
   mapList: $("mapList"),
   mapDesc: $("mapDesc"),
   mapPreview: $("mapPreview"),
+  duelMap: $("duelMap"),
+  duelMapDesc: $("duelMapDesc"),
+  duelMapPreview: $("duelMapPreview"),
   mapName: $("mapName"),
   mapLegend: $("mapLegend"),
   btnRoomLeave: $("btnRoomLeave"),
@@ -327,7 +330,7 @@ function handleMessage(msg) {
       pendingOut = { id: msg.id, name: msg.to.name };
       toastMode = "outgoing";
       showCountdownToast(
-        (n) => `En attente de la réponse de ${pendingOut.name}… (${n} s)`,
+        (n) => `En attente de la réponse de ${pendingOut.name} (carte : ${msg.map || "?"})… (${n} s)`,
         msg.seconds,
         { no: "Annuler" }
       );
@@ -340,7 +343,7 @@ function handleMessage(msg) {
       pendingIn = { id: msg.id, name: msg.from.name, goal: msg.goal };
       toastMode = "incoming";
       showCountdownToast(
-        (n) => `${pendingIn.name} te défie en duel ! Le premier à ${msg.goal} manches gagne. (${n} s)`,
+        (n) => `${pendingIn.name} te défie en duel sur ${msg.map || "la maison"} ! Le premier à ${msg.goal} manches gagne. (${n} s)`,
         msg.seconds,
         { yes: "Accepter", no: "Refuser" }
       );
@@ -373,7 +376,7 @@ function handleMessage(msg) {
       clearChallenges();
       appUi.salon.hidden = true;
       appUi.historyScreen.hidden = true;
-      beginMatch(msg.slot);
+      beginMatch(msg.slot, msg.map);
       break;
 
     case "state":
@@ -468,7 +471,7 @@ function renderPlayers(players) {
     const button = document.createElement("button");
     button.textContent = "Défier";
     button.disabled = !(p.status === "free" && iAmFree);
-    button.addEventListener("click", () => netSend({ t: "challenge", to: p.id }));
+    button.addEventListener("click", () => netSend({ t: "challenge", to: p.id, map: appUi.duelMap.value }));
 
     li.append(makeAvatar(p.name), name, dot, label, button);
     appUi.playerList.append(li);
@@ -619,6 +622,35 @@ function playerRow(p, info) {
   }
   return row;
 }
+
+// Carte du duel : la liste vient du serveur, le choix est mémorisé sur cet appareil
+let duelMaps = [];
+function showDuelMapPreview() {
+  const m = duelMaps.find((x) => x.id === appUi.duelMap.value);
+  appUi.duelMapDesc.textContent = m ? m.desc : "";
+  try { localStorage.setItem("benwar_duel_map", appUi.duelMap.value); } catch {}
+  if (!m) return;
+  getMapData(m.id)
+    .then((map) => { if (appUi.duelMap.value === map.id) drawMapPreview(appUi.duelMapPreview, map, false); })
+    .catch(() => {});
+}
+fetch("/maps.json")
+  .then((r) => r.json())
+  .then((list) => {
+    duelMaps = list;
+    appUi.duelMap.replaceChildren(...list.map((m) => {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.textContent = m.name;
+      return o;
+    }));
+    let saved = "";
+    try { saved = localStorage.getItem("benwar_duel_map") || ""; } catch {}
+    appUi.duelMap.value = list.some((m) => m.id === saved) ? saved : list[0].id;
+    showDuelMapPreview();
+  })
+  .catch(() => {});
+appUi.duelMap.addEventListener("change", showDuelMapPreview);
 
 // Aperçu vu de dessus de la carte choisie (dessiné avec les données du serveur)
 let previewKey = "";

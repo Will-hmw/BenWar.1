@@ -406,9 +406,10 @@ function clientMap(id) {
   return rest;
 }
 
-// Liste affichée dans la salle d'attente
-function mapChoices() {
-  return MAP_LIST.map((id) => ({ id, name: DEFS[id].name, desc: DEFS[id].desc }));
+// Liste des cartes proposées. Salles à plusieurs : les 5 cartes. Duels 1 contre 1 (forDuel) : les 5 + la maison.
+function mapChoices(forDuel = false) {
+  const ids = forDuel ? [...MAP_LIST, DUEL_MAP] : MAP_LIST;
+  return ids.map((id) => ({ id, name: DEFS[id].name, desc: DEFS[id].desc }));
 }
 
 // Compatibilité : l'ancienne fonction (carte des duels)
@@ -416,4 +417,6 @@ function buildObstacles(id = DUEL_MAP) {
   return getMap(id).obstacles;
 }
 
-module.exports = { WORLD, getMap, clientMap, mapChoices, buildObstacles, MAP_LIST, DEFAULT_MAP, DUEL_MAP };
+const DUEL_LIST = [...MAP_LIST, DUEL_MAP]; // cartes possibles pour un duel
+
+module.exports = { WORLD, getMap, clientMap, mapChoices, buildObstacles, MAP_LIST, DUEL_LIST, DEFAULT_MAP, DUEL_MAP };

@@ -1,8 +1,6 @@
-const { WORLD, buildObstacles } = require("./map");
+const { WORLD, getMap, DUEL_MAP } = require("./map");
 const Physics = require("../public/physics"); // règles de déplacement partagées avec le navigateur
 
-// Les obstacles ne changent jamais : tous les matchs les partagent.
-const obstacles = buildObstacles();
 
 // ---------- Réglages du jeu ----------
 const TICK_RATE = 60;           // mises à jour par seconde
@@ -33,17 +31,17 @@ const SPAWNS = [
   { x: WORLD - 250, y: WORLD - 420, angle: 0.6 + Math.PI },
 ];
 
-function hitsAnyObstacle(cx, cy, half) {
-  return Physics.hitsAnyObstacle(obstacles, cx, cy, half);
-}
-
 // Un match entre deux joueurs.
 // Phases : starting (annulation possible) -> playing -> roundover -> countdown -> playing ... -> finished
 // Si quelqu'un annule pendant "starting" : cancelled (rien n'est enregistré)
 class Room {
   // players : [{ ws, userId, name }, { ws, userId, name }]
   // onFinish(résultat) est appelé une seule fois, quand le match se termine
-  constructor(players, onFinish) {
+  // mapId : la carte choisie par le joueur qui défie (voir map.js)
+  constructor(players, onFinish, mapId) {
+    this.map = getMap(mapId) || getMap(DUEL_MAP);
+    this.obstacles = this.map.obstacles;
+    this.spawnIdx = 0;
     this.slots = players.map((pl) => ({
       ws: pl.ws,
       userId: pl.userId,
@@ -71,7 +69,14 @@ class Room {
 
   spawn(slot) {
     const p = this.slots[slot];
-    const s = SPAWNS[slot];
+    // Départs : les points de camp de la carte (le point bleu est le symétrique du rouge, donc équitable).
+    // Les cartes sans points de camp (la maison) gardent les positions fixes d'origine.
+    const camp = this.map.spawns[slot];
+    let s = SPAWNS[slot];
+    if (camp && camp.length) {
+      const pt = camp[this.spawnIdx % camp.length];
+      s = { x: pt.x, y: pt.y, angle: Math.atan2(WORLD / 2 - pt.y, WORLD / 2 - pt.x) };
+    }
     p.x = s.x;
     p.y = s.y;
     p.angle = s.angle;
@@ -84,6 +89,7 @@ class Room {
 
   // first = vrai pour le tout premier décompte du match : c'est le seul où l'on peut annuler
   startCountdown(first = false) {
+    this.spawnIdx = Math.floor(Math.random() * Math.max(1, this.map.spawns[0].length)); // paire de départs de cette manche
     this.slots.forEach((_, i) => this.spawn(i));
     this.bullets = [];
     this.winner = null;
@@ -180,7 +186,7 @@ class Room {
       }
       const m = p.queue.shift();
       p.ack = m.s;
-      Physics.movePlayer(p, m.mx, m.my, obstacles, other);
+      Physics.movePlayer(p, m.mx, m.my, this.obstacles, other);
       steps++;
     }
   }
@@ -235,9 +241,9 @@ class Room {
     for (const b of this.bullets) {
       // Rebonds : on annule le déplacement et on inverse la vitesse de l'axe
       b.x += b.vx;
-      if (hitsAnyObstacle(b.x, b.y, BULLET_RADIUS)) { b.x -= b.vx; b.vx = -b.vx; b.bounces++; }
+      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.x -= b.vx; b.vx = -b.vx; b.bounces++; }
       b.y += b.vy;
-      if (hitsAnyObstacle(b.x, b.y, BULLET_RADIUS)) { b.y -= b.vy; b.vy = -b.vy; b.bounces++; }
+      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.y -= b.vy; b.vy = -b.vy; b.bounces++; }
 
       if (b.bounces > MAX_BOUNCES) b.dead = true;
       if (b.x < 0 || b.x > WORLD || b.y < 0 || b.y > WORLD) b.dead = true;

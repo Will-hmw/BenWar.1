@@ -1,6 +1,7 @@
 const db = require("./db");
 const { Room, WINS_TO_WIN } = require("./room");
 const { Arena, MAX_PLAYERS } = require("./arena");
+const { getMap, DUEL_LIST, DUEL_MAP } = require("./map");
 
 const CHALLENGE_SECONDS = 30; // temps laissé pour accepter un défi
 const INVITE_SECONDS = 30;    // temps laissé pour accepter une invitation dans une salle
@@ -84,7 +85,8 @@ class Lobby {
   }
 
   // ---------- Défis ----------
-  challenge(ws, toId) {
+  // mapId : la carte du duel, choisie par le joueur qui défie
+  challenge(ws, toId, mapId) {
     if (ws.room || ws.arena || ws.incoming || ws.outgoing || ws.invite) {
       return this.send(ws, { t: "notice", message: "Tu as déjà un défi en cours." });
     }
@@ -99,14 +101,15 @@ class Lobby {
 
     const id = this.nextChallengeId++;
     const timer = setTimeout(() => this.endChallenge(id, "expired"), CHALLENGE_SECONDS * 1000);
-    this.challenges.set(id, { id, from: ws, to: target, timer });
+    const map = getMap(DUEL_LIST.includes(mapId) ? mapId : DUEL_MAP);
+    this.challenges.set(id, { id, from: ws, to: target, timer, map: map.id });
     ws.outgoing = id;
     target.incoming = id;
 
     this.send(target, {
-      t: "challenged", id, from: ws.user, seconds: CHALLENGE_SECONDS, goal: WINS_TO_WIN,
+      t: "challenged", id, from: ws.user, seconds: CHALLENGE_SECONDS, goal: WINS_TO_WIN, map: map.name,
     });
-    this.send(ws, { t: "challenge_sent", id, to: target.user, seconds: CHALLENGE_SECONDS });
+    this.send(ws, { t: "challenge_sent", id, to: target.user, seconds: CHALLENGE_SECONDS, map: map.name });
     this.broadcastOnline();
   }
 
@@ -139,7 +142,7 @@ class Lobby {
     this.challenges.delete(id);
     ch.from.outgoing = null;
     ch.to.incoming = null;
-    this.startMatch(ch.from, ch.to);
+    this.startMatch(ch.from, ch.to, ch.map);
   }
 
   cancel(ws, id) {
@@ -148,17 +151,18 @@ class Lobby {
   }
 
   // ---------- Matchs ----------
-  startMatch(a, b) {
+  startMatch(a, b, mapId) {
     const room = new Room(
       [a, b].map((ws) => ({ ws, userId: ws.user.id, name: ws.user.name })),
-      (result) => this.recordMatch(room, result)
+      (result) => this.recordMatch(room, result),
+      mapId
     );
     a.room = room; a.slot = 0; // le joueur qui défie est rouge
     b.room = room; b.slot = 1; // le joueur défié est bleu
     this.rooms.add(room);
 
-    this.send(a, { t: "joined", slot: 0 });
-    this.send(b, { t: "joined", slot: 1 });
+    this.send(a, { t: "joined", slot: 0, map: room.map.id });
+    this.send(b, { t: "joined", slot: 1, map: room.map.id });
     this.broadcastOnline();
   }
 

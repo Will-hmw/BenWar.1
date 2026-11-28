@@ -62,6 +62,14 @@
                 <p id="emptyRooms" class="muted">Aucune salle ouverte pour l’instant. Crée-en une et invite tes amis !</p>
 
                 <h2>Joueurs en ligne (duel 1 contre 1)</h2>
+                <div class="duelMapRow">
+                    <canvas id="duelMapPreview" width="240" height="240"></canvas>
+                    <div class="duelMapInfo">
+                        <label for="duelMap">Carte du duel (c’est toi qui choisis quand tu défies)</label>
+                        <select id="duelMap"></select>
+                        <p id="duelMapDesc" class="muted"></p>
+                    </div>
+                </div>
                 <ul id="playerList"></ul>
                 <p id="emptyList" class="muted">Aucun autre joueur en ligne pour l’instant. Partage le lien du jeu avec un ami : dès qu’il se connecte, il apparaît ici.</p>
             </div>

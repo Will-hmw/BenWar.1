@@ -3,7 +3,7 @@ const http = require("http");
 const express = require("express");
 const { WebSocketServer } = require("ws");
 const { performance } = require("perf_hooks");
-const { clientMap, DUEL_MAP, MAP_LIST } = require("./map");
+const { clientMap, mapChoices, DUEL_MAP, MAP_LIST } = require("./map");
 const { TICK_RATE } = require("./room");
 const { Lobby } = require("./lobby");
 const db = require("./db");
@@ -21,6 +21,9 @@ app.set("trust proxy", Number.isInteger(trustProxy) && trustProxy >= 0 ? trustPr
 app.use(express.json({ limit: "2kb" }));
 app.use(express.static(path.join(__dirname, "..", "public")));
 app.use("/api", authRouter);
+
+// La liste des cartes pour les duels (le salon l'utilise pour le choix de la carte)
+app.get("/maps.json", (req, res) => res.json(mapChoices(true)));
 
 // Une carte à la demande : /map.json?id=nuketown (sans id : la carte des duels)
 app.get("/map.json", (req, res) => {
@@ -108,7 +111,7 @@ wss.on("connection", (ws) => {
         if (Number.isFinite(msg.c) && ws.readyState === 1) ws.send(JSON.stringify({ t: "pong", c: msg.c }));
         break;
       case "challenge":
-        lobby.challenge(ws, Number(msg.to));
+        lobby.challenge(ws, Number(msg.to), String(msg.map || ""));
         break;
       case "respond":
         lobby.respond(ws, Number(msg.id), !!msg.accept);

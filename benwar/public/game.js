@@ -193,8 +193,8 @@ function countdownSounds(prevPhase, phase, count) {
   if (phase === "playing" && prevPhase !== "playing") Sound.play("go");
 }
 
-function beginMatch(slot) {
-  loadMap("maison"); // les duels se jouent dans la maison
+function beginMatch(slot, mapId) {
+  loadMap(mapId || "maison"); // la carte du duel, choisie par celui qui défie
   gameMode = "duel";
   myId = slot;
   inMatch = true;
