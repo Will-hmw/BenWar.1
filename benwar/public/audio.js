@@ -22,7 +22,7 @@ const SOUNDS = {
   click:      { file: null, volume: 0.4,  cooldown: 50 },  // clic sur un bouton
 
   // ----- Musiques (longues, en boucle) -----
-  musicMenu:   { file: "menu.mp3", volume: 0.35, loop: true },   // salon, salles d'attente
+  musicMenu:   { file: "kiravale-gaming-music-593659.mp3 ", volume: 0.35, loop: true },   // salon, salles d'attente
   musicBattle: { file: null, volume: 0.30, loop: true },   // pendant le match
 };
 
