@@ -47,6 +47,7 @@
                         <div class="meStats" id="meStats"></div>
                     </div>
                     <div class="headButtons">
+                        <button id="btnAvatar">Mon avatar</button>
                         <button id="btnHistory">Tableau de bord</button>
                         <button id="btnLogout">Déconnexion</button>
                     </div>
@@ -228,6 +229,16 @@
         <div id="touch">
             <div class="stick" id="stickMove"><div class="base"></div><div class="knob"></div></div>
             <div class="stick" id="stickAim"><div class="base"></div><div class="knob"></div></div>
+        </div>
+
+        <!-- Choix de l'avatar (après la connexion) -->
+        <div id="avatarScreen" class="screen" hidden>
+            <div class="card wide">
+                <h1>Choisis ton avatar</h1>
+                <p class="tagline">C’est le personnage que les autres joueurs verront en partie.</p>
+                <div id="avatarGrid" class="avatarGrid"></div>
+                <button id="btnAvatarOk" class="primary">Jouer avec cet avatar</button>
+            </div>
         </div>
 
         <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

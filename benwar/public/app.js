@@ -5,6 +5,10 @@
 const appUi = {
   auth: $("auth"),
   salon: $("salon"),
+  avatarScreen: $("avatarScreen"),
+  avatarGrid: $("avatarGrid"),
+  btnAvatarOk: $("btnAvatarOk"),
+  btnAvatar: $("btnAvatar"),
   historyScreen: $("history"),
 
   tabLogin: $("tabLogin"),
@@ -169,6 +173,7 @@ function showAuth(message = "") {
   clearChallenges();
   endMatchView();
   appUi.auth.hidden = false;
+  appUi.avatarScreen.hidden = true;
   appUi.salon.hidden = true;
   appUi.historyScreen.hidden = true;
   appUi.roomScreen.hidden = true;
@@ -187,8 +192,64 @@ function makeAvatar(name) {
   return el;
 }
 
-function enterSalon(user) {
+// ---------- Choix de l'avatar ----------
+// Le choix est gardé dans le navigateur (par pseudo) et envoyé au serveur à chaque connexion.
+let myAvatar = 0;
+let avatarPick = 0;
+
+function savedAvatar(name) {
+  try {
+    const v = parseInt(localStorage.getItem("benwar_avatar_" + name), 10);
+    return v >= 0 && v < AVATAR_COUNT ? v : -1;
+  } catch { return -1; }
+}
+
+function sendAvatar() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: "avatar", v: myAvatar }));
+}
+
+function buildAvatarGrid() {
+  appUi.avatarGrid.textContent = "";
+  for (let i = 0; i < AVATAR_COUNT; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "avatarOpt";
+    const c = document.createElement("canvas");
+    c.width = 160; c.height = 200;
+    drawAvatarPortrait(c, i, PALETTES.blue);
+    const label = document.createElement("span");
+    label.textContent = AVATAR_NAMES[i];
+    b.append(c, label);
+    b.addEventListener("click", () => selectAvatar(i));
+    appUi.avatarGrid.append(b);
+  }
+}
+
+function selectAvatar(i) {
+  avatarPick = i;
+  [...appUi.avatarGrid.children].forEach((el, k) => el.classList.toggle("selected", k === i));
+}
+
+function showAvatarPicker() {
+  if (!appUi.avatarGrid.children.length) buildAvatarGrid();
+  selectAvatar(myAvatar);
+  appUi.avatarScreen.hidden = false;
+}
+
+appUi.btnAvatarOk.addEventListener("click", () => {
+  myAvatar = avatarPick;
+  try { if (me) localStorage.setItem("benwar_avatar_" + me.name, String(myAvatar)); } catch {}
+  sendAvatar();
+  appUi.avatarScreen.hidden = true;
+});
+appUi.btnAvatar.addEventListener("click", showAvatarPicker);
+
+// askAvatar : true juste après une connexion (on propose le choix), ou si aucun avatar n'est encore enregistré
+function enterSalon(user, askAvatar) {
   me = user;
+  const saved = savedAvatar(user.name);
+  myAvatar = saved >= 0 ? saved : user.id % AVATAR_COUNT;
+  if (askAvatar || saved < 0) showAvatarPicker();
   appUi.meName.textContent = user.name;
   appUi.meName.dataset.initial = user.name.trim().charAt(0).toUpperCase();
   appUi.auth.hidden = true;
@@ -227,7 +288,7 @@ async function submitAuth() {
     });
     appUi.passInput.value = "";
     appUi.passConfirm.value = "";
-    enterSalon(data.user);
+    enterSalon(data.user, true);
   } catch (err) {
     appUi.authError.textContent = err.message;
   } finally {
@@ -264,6 +325,7 @@ function connect() {
   const socket = new WebSocket(`${proto}://${location.host}`);
   ws = socket;
 
+  socket.onopen = () => { if (ws === socket) sendAvatar(); };
   socket.onmessage = (event) => {
     if (ws === socket) handleMessage(JSON.parse(event.data));
   };

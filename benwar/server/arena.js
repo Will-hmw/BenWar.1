@@ -415,7 +415,7 @@ class Arena {
       ts: this.teamScore,
       ev: this.events,
       players: [...this.players.values()].map((p) => ({
-        id: p.id, n: p.name, tm: p.team,
+        id: p.id, n: p.name, tm: p.team, av: p.ws.avatar,
         x: r1(p.x), y: r1(p.y), a: Math.round(p.angle * 1000) / 1000,
         hp: p.hp, kl: p.kills, dt: p.deaths, k: p.ack,
         pr: p.protect > 0 ? 1 : 0,

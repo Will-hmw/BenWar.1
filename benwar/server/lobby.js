@@ -45,6 +45,7 @@ class Lobby {
 
     ws.room = null;
     ws.slot = -1;
+    if (!Number.isInteger(ws.avatar)) ws.avatar = ws.user.id % 4; // look du personnage (le client envoie son choix)
     ws.arena = null; // salle à plusieurs joueurs
     ws.pid = 0;      // mon numéro dans cette salle
     ws.outgoing = null;

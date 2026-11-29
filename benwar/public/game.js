@@ -283,7 +283,7 @@ function colorIndexOf(p) {
 
 function createAvatar(p) {
   const ci = colorIndexOf(p);
-  const char = new Character();
+  const char = new Character(Number.isInteger(p.av) ? p.av : p.id);
   const mesh = char.toMesh(ci === 0 ? PALETTES.red : PALETTES.blue);
   scene.add(mesh);
   const avatar = { char, mesh, x: p.x, y: p.y, angle: p.a, hp: p.hp, vf: 0, vs: 0, ci, prot: false, name: p.n, team: p.tm };

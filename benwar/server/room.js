@@ -279,7 +279,7 @@ class Room {
       ff: this.forfeit ? 1 : 0,
       players: this.slots.map((p) => ({
         x: r1(p.x), y: r1(p.y), a: Math.round(p.angle * 1000) / 1000,
-        hp: p.hp, n: p.name, w: p.wins, k: p.ack,
+        hp: p.hp, n: p.name, w: p.wins, k: p.ack, av: p.ws.avatar,
       })),
       bullets: this.bullets.map((b) => [b.id, r1(b.x), r1(b.y), b.owner]),
     });
