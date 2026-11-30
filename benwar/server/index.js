@@ -106,10 +106,6 @@ wss.on("connection", (ws) => {
         if (ws.room) ws.room.setInput(ws.slot, msg);
         else if (ws.arena) ws.arena.setInput(ws.pid, msg);
         break;
-      case "avatar":
-        // Le look du personnage : un numéro de 0 à 3 (voir public/character.js)
-        if (Number.isInteger(msg.v) && msg.v >= 0 && msg.v < 4) ws.avatar = msg.v;
-        break;
       case "ping":
         // Le client mesure son ping : on lui renvoie tout de suite le nombre qu'il a envoyé
         if (Number.isFinite(msg.c) && ws.readyState === 1) ws.send(JSON.stringify({ t: "pong", c: msg.c }));

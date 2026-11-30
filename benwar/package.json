@@ -1,11 +1,12 @@
 {
   "name": "benwar",
-  "version": "4.0.0",
-  "description": "BenWar : duels, mêlée générale et équipes en ligne dans une maison (Three.js + WebSocket)",
+  "version": "5.1.0",
+  "description": "BenWar : duels, mêlée générale et équipes en ligne, en 3D, avec saut, glissade et tir en hauteur (Three.js + WebSocket)",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "test": "node test/db.js && node test/integration.js && node test/prediction.js && node test/camera.js && node test/loadorder.js"
   },
   "engines": {
     "node": ">=22.13"

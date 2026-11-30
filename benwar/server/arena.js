@@ -1,5 +1,6 @@
 const { WORLD, getMap, mapChoices, DEFAULT_MAP } = require("./map");
 const Physics = require("../public/physics"); // mêmes règles de déplacement que le navigateur
+const Ballistics = require("./ballistics");   // tir en 3D
 const { TICK_RATE, MAX_HP, RULES } = require("./room");
 
 const { HALF } = Physics;
@@ -84,7 +85,8 @@ class Arena {
       kills: 0, deaths: 0,
       alive: false, hp: 0, x: 0, y: 0, angle: 0,
       cooldown: 0, protect: 0, respawn: 0,
-      input: { a: 0, f: false },
+      input: { a: 0, e: 0, f: false },
+      z: 0, vz: 0, g: 1, sl: 0, sa: 0, cd: 0, // hauteur, saut, glissade (voir public/physics.js)
       queue: [], lastSeq: 0, ack: 0, extra: 0,
     };
     this.players.set(p.id, p);
@@ -159,7 +161,7 @@ class Arena {
 
     p.x = pick.x;
     p.y = pick.y;
-    p.angle = Math.atan2(WORLD / 2 - pick.y, WORLD / 2 - pick.x); // regarde vers le centre
+    p.angle = Math.atan2(this.map.world / 2 - pick.y, this.map.world / 2 - pick.x); // regarde vers le centre
     p.input.a = p.angle;
     p.hp = MAX_HP;
     p.alive = true;
@@ -168,6 +170,7 @@ class Arena {
     p.respawn = 0;
     p.queue.length = 0;
     p.extra = 0;
+    Ballistics.resetVertical(p);
   }
 
   // ---------- Déroulement ----------
@@ -195,13 +198,14 @@ class Arena {
     const clamp1 = (v) => (Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
 
     if (Number.isFinite(msg.a)) p.input.a = msg.a;
+    p.input.e = Number.isFinite(msg.e) ? Math.max(-Ballistics.MAX_PITCH, Math.min(Ballistics.MAX_PITCH, msg.e)) : 0;
     p.input.f = !!msg.f;
 
     // Déplacement : seulement pendant la partie, vivant, et si le numéro avance
     if (this.phase !== "playing" || !p.alive) return;
     if (!Number.isInteger(msg.s) || msg.s <= p.lastSeq) return;
     p.lastSeq = msg.s;
-    p.queue.push({ s: msg.s, mx: clamp1(msg.mx), my: clamp1(msg.my) });
+    p.queue.push({ s: msg.s, mx: clamp1(msg.mx), my: clamp1(msg.my), j: !!msg.j, c: !!msg.c });
     while (p.queue.length > MAX_QUEUE) p.queue.shift();
   }
 
@@ -249,25 +253,17 @@ class Arena {
       }
       const m = p.queue.shift();
       p.ack = m.s;
-      Physics.movePlayer(p, m.mx, m.my, this.obstacles, others);
+      Physics.movePlayer(p, m.mx, m.my, this.obstacles, others, m.j, m.c);
       steps++;
     }
   }
 
   fire(p) {
     p.cooldown = FIRE_DELAY;
-    const side = p.angle + Math.PI / 2;
-    this.bullets.push({
-      id: this.nextBulletId++,
-      x: p.x + Math.cos(p.angle) * 60 + Math.cos(side) * 7,
-      y: p.y + Math.sin(p.angle) * 60 + Math.sin(side) * 7,
-      vx: Math.cos(p.angle) * BULLET_SPEED,
-      vy: Math.sin(p.angle) * BULLET_SPEED,
-      owner: p.id,
-      ownerTeam: p.team,
-      bounces: 0,
-      dead: false,
-    });
+    const bullet = Ballistics.makeBullet(p, this.nextBulletId++, BULLET_SPEED);
+    bullet.owner = p.id;
+    bullet.ownerTeam = p.team;
+    this.bullets.push(bullet);
   }
 
   step() {
@@ -289,14 +285,7 @@ class Arena {
     const reach = BULLET_RADIUS + HIT_RADIUS;
 
     for (const b of this.bullets) {
-      // Rebonds : on annule le déplacement et on inverse la vitesse de l'axe
-      b.x += b.vx;
-      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.x -= b.vx; b.vx = -b.vx; b.bounces++; }
-      b.y += b.vy;
-      if (Physics.hitsAnyObstacle(this.obstacles, b.x, b.y, BULLET_RADIUS)) { b.y -= b.vy; b.vy = -b.vy; b.bounces++; }
-
-      if (b.bounces > MAX_BOUNCES) b.dead = true;
-      if (b.x < 0 || b.x > WORLD || b.y < 0 || b.y > WORLD) b.dead = true;
+      Ballistics.stepBullet(b, this.obstacles, this.map.world, BULLET_RADIUS, MAX_BOUNCES);
       if (b.dead) continue;
 
       // Une balle blesse le premier ennemi touché. Elle ne blesse ni son tireur,
@@ -304,9 +293,7 @@ class Arena {
       for (const p of this.players.values()) {
         if (!p.alive || p.protect > 0 || p.id === b.owner) continue;
         if (this.isTeam && p.team === b.ownerTeam) continue;
-        const dx = b.x - p.x;
-        const dy = b.y - p.y;
-        if (dx * dx + dy * dy < reach * reach) {
+        if (Ballistics.hitsPlayer(b, p, reach)) {
           p.hp = Math.max(0, p.hp - DAMAGE);
           b.dead = true;
           if (p.hp <= 0) this.kill(p, b);
@@ -415,13 +402,14 @@ class Arena {
       ts: this.teamScore,
       ev: this.events,
       players: [...this.players.values()].map((p) => ({
-        id: p.id, n: p.name, tm: p.team, av: p.ws.avatar,
+        id: p.id, n: p.name, tm: p.team,
         x: r1(p.x), y: r1(p.y), a: Math.round(p.angle * 1000) / 1000,
         hp: p.hp, kl: p.kills, dt: p.deaths, k: p.ack,
         pr: p.protect > 0 ? 1 : 0,
         rs: p.alive ? 0 : Math.ceil(p.respawn / TICK_RATE),
+        ...Ballistics.verticalState(p),
       })),
-      bullets: this.bullets.map((b) => [b.id, r1(b.x), r1(b.y), b.owner, b.ownerTeam]),
+      bullets: this.bullets.map((b) => [b.id, r1(b.x), r1(b.y), b.owner, b.ownerTeam, r1(b.z)]),
     };
     if (this.phase === "finished") state.res = this.results;
     this.events = [];

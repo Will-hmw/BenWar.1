@@ -47,7 +47,6 @@
                         <div class="meStats" id="meStats"></div>
                     </div>
                     <div class="headButtons">
-                        <button id="btnAvatar">Mon avatar</button>
                         <button id="btnHistory">Tableau de bord</button>
                         <button id="btnLogout">Déconnexion</button>
                     </div>
@@ -218,8 +217,10 @@
         <!-- Aide (ordinateur) -->
         <div id="help" hidden>
             <span><b>ZQSD</b> ou flèches : bouger</span>
-            <span><b>Souris</b> : viser</span>
-            <span><b>Clic</b> ou <b>Espace</b> : tirer</span>
+            <span><b>Souris</b> : viser (clique dans le jeu pour la verrouiller)</span>
+            <span><b>Clic</b> : tirer</span>
+            <span><b>Espace</b> : sauter</span>
+            <span><b>C</b> ou <b>Maj</b> : glisser</span>
         </div>
 
         <!-- Rappel affiché quelques secondes sur téléphone tenu à la verticale -->
@@ -229,17 +230,12 @@
         <div id="touch">
             <div class="stick" id="stickMove"><div class="base"></div><div class="knob"></div></div>
             <div class="stick" id="stickAim"><div class="base"></div><div class="knob"></div></div>
+            <button class="tbtn" id="btnFire">Tir</button>
+            <button class="tbtn" id="btnJump">Saut</button>
+            <button class="tbtn" id="btnSlide">Glisse</button>
         </div>
-
-        <!-- Choix de l'avatar (après la connexion) -->
-        <div id="avatarScreen" class="screen" hidden>
-            <div class="card wide">
-                <h1>Choisis ton avatar</h1>
-                <p class="tagline">C’est le personnage que les autres joueurs verront en partie.</p>
-                <div id="avatarGrid" class="avatarGrid"></div>
-                <button id="btnAvatarOk" class="primary">Jouer avec cet avatar</button>
-            </div>
-        </div>
+        <!-- Viseur (centre de l'écran) -->
+        <div id="crosshair" hidden></div>
 
         <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
         <script src="audio.js"></script>

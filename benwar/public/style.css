@@ -766,14 +766,19 @@ body.arena #hud .panel.opp { display: none; }
 .mapCard.on { border-color: var(--gold); box-shadow: 0 0 16px rgba(255, 200, 61, 0.3); background: rgba(255, 200, 61, 0.12); opacity: 1; }
 .mapCard:not(:disabled):not(.on):hover { border-color: var(--gold); }
 
-/* ---------- Choix de l'avatar ---------- */
-.avatarGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0 18px; }
-.avatarOpt {
-  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px 10px;
-  background: var(--panel-2); border: 2px solid var(--line); border-radius: 12px; cursor: pointer; clip-path: none; color: var(--text);
+/* ---- Boutons tactiles et viseur (saut, glissade, vraie visée) ---- */
+.tbtn { position: fixed; width: 74px; height: 74px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.55); color: #fff; font-weight: 800; font-size: 13px; background: rgba(20, 28, 60, 0.55); touch-action: none; user-select: none; }
+.tbtn.down { background: rgba(255, 200, 61, 0.55); }
+#btnFire { right: 190px; bottom: 40px; width: 88px; height: 88px; border-color: rgba(255, 61, 139, 0.8); }
+#btnJump { right: 40px; bottom: 190px; }
+#btnSlide { right: 130px; bottom: 150px; }
+@media (max-height: 520px) {
+  #btnFire { right: 150px; bottom: 24px; }
+  #btnJump { right: 28px; bottom: 140px; }
+  #btnSlide { right: 104px; bottom: 120px; }
 }
-.avatarOpt canvas { position: static; inset: auto; width: 100%; height: auto; max-width: 120px; pointer-events: none; }
-.avatarOpt span { font-size: 13px; color: var(--dim); }
-.avatarOpt.selected { border-color: var(--cyan); background: rgba(61, 226, 255, 0.14); box-shadow: 0 0 18px rgba(61, 226, 255, 0.35); }
-.avatarOpt.selected span { color: #fff; }
-@media (max-width: 520px) { .avatarGrid { grid-template-columns: repeat(2, 1fr); } }
+#crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; z-index: 5; }
+#crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 3px #000; }
+#crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
+#crosshair::after { top: 10px; left: 0; height: 2px; width: 22px; }
+body.playing #crosshair { display: block; }

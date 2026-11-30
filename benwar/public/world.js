@@ -1,7 +1,7 @@
 // Le décor 3D : sol, taches de sol (routes, tapis...), obstacles et lumières ponctuelles d'une carte.
 // Les données viennent du serveur (/map.json?id=...) ; voir server/map.js pour leur description.
 // Les collisions sont toujours le rectangle { x, y, w, h } de l'obstacle : le "type" ne change que l'apparence.
-const WORLD = 1600; // doit correspondre à server/map.js
+let WORLD = 1600; // taille de la carte courante (map.world, voir server/map.js) : mise à jour par showMap()
 
 // Couleur des balles selon la place du tireur : orange (rouge) ou bleu clair
 const BULLET_COLORS = [0xff9a3c, 0x6fd3ff];
@@ -109,6 +109,15 @@ function obstacleToMesh(o) {
   const cz = o.y + o.h / 2;
   const group = new THREE.Group();
   group.position.set(cx, 0, cz);
+  // Obstacle suspendu (toit, linteau de porte, haut d'une fenêtre, abri sur un toit) : un bloc entre base et dessus
+  if (o.base) {
+    const hh = o.height - o.base;
+    const mat = o.type === "crate" ? stdMaterial(0xffffff, { map: crateTexture(o.color) }) : stdMaterial(o.color);
+    const m = meshOf(new THREE.BoxGeometry(o.w, hh, o.h), mat);
+    m.position.y = o.base + hh / 2;
+    group.add(m);
+    return group;
+  }
   const add = (mesh, y) => { mesh.position.y = y; group.add(mesh); return mesh; };
   const long = o.w >= o.h; // sens de la longueur
 

@@ -1,7 +1,9 @@
 # BenWar
 
-Combats en ligne en 3D dans une grande maison : **duel 1 contre 1**, ou **salles jusqu'à 10 joueurs** en
+Combats en ligne en 3D, dans une maison ou dans de grandes cartes (ville, docks, toits...) : **duel 1 contre 1**, ou **salles jusqu'à 10 joueurs** en
 **mêlée générale** (chacun pour soi) ou **par équipes** (rouge contre bleu), comme dans Call of Duty.
+On peut **sauter**, **glisser** et tirer **vers le haut ou le bas** : les balles montent et descendent, et on peut
+se battre sur les toits. La caméra est à la 3e personne, derrière ton personnage.
 Chaque joueur a son compte, voit les joueurs en ligne et les salles ouvertes, et suit ses parties dans son tableau de bord.
 
 ## Lancer le jeu
@@ -15,6 +17,8 @@ npm start
 
 Ouvre ensuite http://localhost:3000. Sans réglage, les comptes sont rangés dans un fichier SQLite (`data/benwar.db`), intégré à Node : rien d'autre à installer.
 Pour essayer avec une vraie base PostgreSQL, lance `DATABASE_URL=postgresql://... npm start`.
+
+Pour vérifier que tout marche : `npm test` (voir « Tests » plus bas).
 
 Pour tester seul, ouvre le jeu dans **deux navigateurs différents** (ou un onglet normal et un onglet privé),
 puis crée deux comptes : un compte = un joueur.
@@ -54,11 +58,36 @@ et chaque joueur a son nom et sa barre de vie au-dessus de lui. En mêlée gén�
 Réglages de jeu (haut de `server/arena.js`) : `MAX_PLAYERS`, `MATCH_SECONDS` (durée), `RESPAWN_TICKS`, `PROTECT_TICKS`.
 Les dégâts et la cadence de tir sont ceux du duel (`server/room.js`).
 
-Commandes : **ZQSD** ou flèches pour bouger, **souris** pour viser, **clic** ou **Espace** pour tirer.
-Sur téléphone : joystick gauche pour bouger, joystick droit pour viser et tirer. Le bouton **Plein écran**
+Commandes (ordinateur) : **ZQSD** ou flèches pour bouger, **souris** pour viser (clique une première fois dans le jeu pour
+verrouiller la souris), **clic gauche** pour tirer (maintenu = tir continu), **Espace** pour sauter, **C**, **Ctrl** ou **Maj**
+pour glisser (en courant). La souris vers le haut ou le bas incline la visée : les balles partent en hauteur.
+Sur téléphone : joystick gauche pour bouger, joystick droit pour viser, boutons **Tir**, **Saut** et **Glisse**. Le bouton **Plein écran**
 (en haut, à côté de « Quitter ») apparaît là où le navigateur le permet, et l'écran reste allumé pendant un match.
 Sur iPhone, Safari n'offre pas de plein écran : utilise *Partager → Sur l'écran d'accueil*, puis lance BenWar
 depuis cette icône.
+
+## Les cartes
+
+Le chef d'une salle choisit la carte dans la salle d'attente (un aperçu vu de dessus s'affiche). Pour un duel, le joueur
+qui défie choisit la carte ; par défaut, c'est la maison. Le serveur est la seule source de vérité : le navigateur
+reçoit chaque carte par `/map.json?id=...` et ne fait que la dessiner. Chaque carte est dessinée sur une moitié puis
+symétrisée, pour que les deux camps soient équitables.
+
+| Carte | Taille | Ambiance |
+|---|---|---|
+| Quartier | 2400 | Ville de jour : immeubles à toits, escaliers, fenêtres à sauter, banque au carrefour. **Carte par défaut des salles.** |
+| Docks | 2400 | Entrepôts, conteneurs empilés par deux, tour de contrôle, coucher de soleil. |
+| Toits | 2400 | Ville dense de nuit : ruelles étroites, on court de toit en toit. |
+| Nuketown | 1600 | Deux maisons face à face, une rue au milieu. Rapide et nerveux. |
+| Rust | 1600 | Cour de conteneurs dans le désert, avec une tour au centre. |
+| Shipment | 1600 | Toute petite cour de conteneurs : combat rapproché non-stop. |
+| Terminal | 1600 | Hall d'aéroport : comptoirs, boutiques, colonnes. |
+| Ville en ruine | 1600 | Carrefour détruit, de nuit. |
+| La maison | 1600 | L'ancienne carte, réservée aux duels. **Carte par défaut des duels.** |
+
+Un obstacle a une hauteur du dessus (`height`) et, s'il est suspendu (toit, linteau, haut de fenêtre), une hauteur du
+dessous (`base`). Le saut monte d'environ 60 : on franchit les caisses mais pas les murs de 90. Pour ajouter une carte,
+copie une fonction de `server/map.js` et déclare-la dans `DEFS`.
 
 ## Fluidité du jeu (réseau)
 
@@ -75,16 +104,24 @@ techniques règlent ça, toutes dans le code :
 - **30 états par seconde** au lieu de 60 : deux fois moins de trafic. Le jeu, lui, calcule toujours 60 ticks par
   seconde. Réglage : `TICKS_PER_SEND` dans `server/index.js`.
 
+Le saut et la glissade font partie de ces règles partagées (hauteur `z`, vitesse verticale, glissade verrouillée dans sa
+direction) : ton navigateur les prédit aussi, et le serveur envoie la hauteur de chaque joueur dans ses états. Les balles
+ont une hauteur et une vitesse verticale (`server/ballistics.js`) : un mur ne les arrête que si elles sont à sa hauteur,
+et elles rebondissent sur les toits.
+
 Le serveur ne fait jamais confiance au client : il applique au plus une commande par tick (un joueur qui en
 envoie deux fois trop vite ne va pas plus vite, à 5 % près), et ignore les numéros qui n'avancent pas.
 Le **ping** s'affiche en bas de l'écran pendant un match : vert sous 90 ms, orange sous 180 ms, rouge au-delà.
 
 ## Les personnages
 
-La guerrière Agojie est articulée : jambes avec genoux, bottes et pieds, bras, mains gantées sur le fusil.
-Elle marche (les jambes bougent selon la direction), respire, se penche en avançant, le fusil recule et flashe
-quand elle tire, et elle clignote en rouge quand elle est touchée. Équipe rouge ou bleue selon la place.
-Tout est dans `public/character.js`.
+Le personnage est un homme aux proportions réalistes (environ 8 % plus petit qu'avant) : tee-shirt à la couleur de
+l'équipe (rouge ou bleu), short cargo kaki avec poches, baskets blanches, cheveux courts, visage (yeux, nez, sourcils).
+Il marche (les jambes bougent selon la direction), respire, se penche en avançant, saute, glisse, le fusil recule et
+flashe quand il tire, l'arme suit la hauteur de visée, et il clignote en rouge quand il est touché.
+Tout est dans `public/character.js` : les couleurs (peau, cheveux, short, baskets) sont des constantes en haut du fichier,
+et `CHAR_SCALE` règle sa taille. Il est construit en formes 3D simples (pas de fichier de modèle). Pour un rendu plus proche
+d'une vraie photo, il faudrait charger un modèle 3D animé (.glb) fait par un artiste.
 
 ## Organisation
 
@@ -96,9 +133,10 @@ benwar/
 │   ├── auth.js             inscription, connexion, sessions, tableau de bord (/api/...)
 │   ├── db.js               base de données (PostgreSQL en ligne, SQLite en local) : comptes, sessions, matchs, parties en salle, statistiques
 │   ├── lobby.js            joueurs en ligne, défis, salles à plusieurs joueurs, création et annulation des matchs
+│   ├── ballistics.js       tir en 3D : balles avec hauteur, touche contre un joueur, hauteur du canon
 │   ├── room.js             un duel : décompte, manches, commandes de déplacement, balles, dégâts
 │   ├── arena.js            une salle à plusieurs joueurs : équipes, chrono, éliminations, réapparition, résultats
-│   └── map.js              la maison (murs et meubles)
+│   └── map.js              toutes les cartes (obstacles, points de départ, décor, thème)
 └── public/                 ce que le navigateur charge
     ├── index.html, style.css, favicon.svg
     ├── app.js              comptes, salon, défis, tableau de bord
@@ -106,9 +144,25 @@ benwar/
     ├── physics.js          règles de déplacement PARTAGÉES par le serveur et le navigateur
     ├── controls.js         clavier, souris, joysticks tactiles
     ├── mobile.js           plein écran, écran toujours allumé pendant un match
-    ├── world.js            sol, murs et meubles en 3D
+    ├── world.js            sol, murs, toits et meubles en 3D
     └── character.js        la guerrière en 3D et son animation
+test/                       tests automatiques (voir ci-dessous)
 ```
+
+## Tests
+
+`npm test` lance tout. Aucun navigateur n'est nécessaire.
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test/db.js` | La base **SQLite** : comptes, sessions, historique des duels, statistiques des salles. |
+| `test/integration.js` | Le vrai serveur : connexion WebSocket par cookie, salle sur Toits, lancement, saut, tirs qui montent, coupure d'un message de plus de 1024 octets. |
+| `test/prediction.js` | La prédiction du client (saut, glissade) contre le serveur, la mort et la réapparition, la nouvelle manche en duel. |
+| `test/camera.js` | La caméra à la 3e personne ne finit jamais dans un mur ni sous le sol, sur 5 cartes. |
+| `test/loadorder.js` | Les scripts du navigateur se chargent dans l'ordre de `index.html`. |
+
+**Pas couvert** : PostgreSQL (le test de base tourne en SQLite ; essaie ta vraie base Neon avant de déployer), et le
+parcours complet dans un navigateur (inscription, salon, clic sur une carte).
 
 ## Mettre en ligne (Render + Neon, gratuit)
 

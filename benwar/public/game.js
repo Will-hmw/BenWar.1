@@ -34,8 +34,17 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
 sun.shadow.bias = -0.0005;
 const sc = sun.shadow.camera;
-sc.left = -1100; sc.right = 1100; sc.top = 1100; sc.bottom = -1100;
-sc.near = 100; sc.far = 3500;
+sc.near = 100; sc.far = 4500;
+const sunDir = new THREE.Vector3(400, 1400, -400).normalize(); // direction vers le soleil (change selon la carte)
+let shadowReach = 0;
+// Les ombres ne couvrent qu'une zone autour du joueur (la carte fait 2400 : trop grande pour une seule ombre nette)
+function setShadowReach(r) {
+  if (r === shadowReach) return;
+  shadowReach = r;
+  sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
+  sc.updateProjectionMatrix();
+}
+setShadowReach(1100);
 scene.add(sun);
 
 // ---------- Cartes ----------
@@ -56,7 +65,8 @@ function applyTheme(t) {
   ambient.intensity = t.ambient[1];
   sun.color.set(t.sun[0]);
   sun.intensity = t.sun[1];
-  sun.position.set(t.sun[2][0], t.sun[2][1], t.sun[2][2]);
+  // Les cartes donnent la position du soleil par rapport au centre d'une carte de 1600 : on n'en garde que la direction
+  sunDir.set(t.sun[2][0] - 800, t.sun[2][1], t.sun[2][2] - 800).normalize();
 }
 
 function showMap(map) {
@@ -66,6 +76,7 @@ function showMap(map) {
     child.traverse((n) => { if (n.geometry) n.geometry.dispose(); });
   }
   obstacles = map.obstacles;
+  WORLD = map.world || 1600; // 1600 pour les anciennes cartes, 2400 pour les nouvelles
   applyTheme(map.theme);
   buildMapScene(mapGroup, map);
 }
@@ -78,12 +89,17 @@ function getMapData(id) {
     .then((map) => { mapCache.set(id, map); return map; });
 }
 
-function loadMap(id) {
-  if (!id || id === currentMapId) return;
-  const ticket = ++mapTicket;
+let wantedMapId = ""; // la carte demandée (currentMapId : celle qui est vraiment affichée)
+function loadMap(id, tries = 0) {
+  if (!id) return;
+  wantedMapId = id;
+  const ticket = ++mapTicket; // toujours invalider une demande en cours, même si la carte voulue est déjà affichée
+  if (id === currentMapId) return;
   getMapData(id)
     .then((map) => { if (ticket === mapTicket) showMap(map); })
-    .catch(() => {});
+    .catch(() => { // réseau coupé un instant : on réessaie (sans carte, on ne peut ni dessiner ni prévoir ses déplacements)
+      if (tries < 10) setTimeout(() => { if (ticket === mapTicket) loadMap(id, tries + 1); }, 1000);
+    });
 }
 loadMap("maison"); // carte des duels, et décor du salon au démarrage
 
@@ -152,6 +168,8 @@ const avatars = new Map();      // id du joueur -> { char, mesh, x, y, angle, hp
 const bulletMeshes = new Map(); // id de balle -> mesh
 
 let localAngle = 0; // ma direction de visée (envoyée au serveur)
+let localPitch = 0; // ma visée vers le haut (+) ou le bas (-), en radians
+let aimE = 0;       // inclinaison envoyée au serveur : celle qui fait passer la balle par le viseur
 const focus = new THREE.Vector3(WORLD / 2, 0, WORLD / 2);
 let lobbyAngle = 0;
 
@@ -163,8 +181,8 @@ let snapshots = [];       // { t: heure d'arrivée, players, bullets }
 
 // --- Prédiction : mon personnage bouge tout de suite, sans attendre le serveur ---
 const STEP_MS = 1000 / 60;    // un pas de déplacement = un tick du serveur
-const pred = { x: 0, y: 0 };      // ma position prévue
-const prevPred = { x: 0, y: 0 };  // celle du pas précédent (pour lisser l'affichage entre deux pas)
+const pred = Physics.initState({ x: 0, y: 0 });      // mon état prévu : x, y, z (hauteur), saut, glissade (voir physics.js)
+const prevPred = { x: 0, y: 0, z: 0 };  // celui du pas précédent (pour lisser l'affichage entre deux pas)
 let history = [];             // commandes envoyées que le serveur n'a pas encore confirmées
 let seq = 0;                  // numéro de ma dernière commande
 let predicting = false;       // vrai pendant la manche (le serveur ne me laisse bouger que là)
@@ -283,10 +301,10 @@ function colorIndexOf(p) {
 
 function createAvatar(p) {
   const ci = colorIndexOf(p);
-  const char = new Character(Number.isInteger(p.av) ? p.av : p.id);
+  const char = new Character();
   const mesh = char.toMesh(ci === 0 ? PALETTES.red : PALETTES.blue);
   scene.add(mesh);
-  const avatar = { char, mesh, x: p.x, y: p.y, angle: p.a, hp: p.hp, vf: 0, vs: 0, ci, prot: false, name: p.n, team: p.tm };
+  const avatar = { char, mesh, x: p.x, y: p.y, z: p.z || 0, sl: 0, g: 1, pitch: 0, angle: p.a, hp: p.hp, vf: 0, vs: 0, ci, prot: false, name: p.n, team: p.tm };
   avatars.set(p.id, avatar);
   if (p.id === myId) {
     focus.x = p.x;
@@ -305,7 +323,7 @@ function bulletColorIndex(owner, ownerTeam) {
 
 function syncBullets(list) {
   const seen = new Set();
-  for (const [id, x, y, owner, ownerTeam] of list) {
+  for (const [id, x, y, owner, ownerTeam, z] of list) {
     seen.add(id);
     let mesh = bulletMeshes.get(id);
     if (!mesh) {
@@ -316,7 +334,7 @@ function syncBullets(list) {
       if (shooter) shooter.char.kick(); // nouvelle balle : le tireur recule et le canon flashe
       Sound.play("shoot", owner === myId ? 1 : volumeAt(x, y));
     }
-    mesh.position.set(x, MUZZLE_HEIGHT, y);
+    mesh.position.set(x, z === undefined ? MUZZLE_HEIGHT : z, y);
   }
   for (const [id, mesh] of bulletMeshes) {
     if (!seen.has(id)) {
@@ -342,6 +360,8 @@ function ingestState(s, phase) {
       else Sound.play("hit", volumeAt(a.x, a.y));
     } else if (gameMode === "arena" && p.id === myId && a.hp <= 0 && p.hp > 0) {
       Sound.play("respawn"); // je réapparais
+      localAngle = p.a;       // ...en regardant vers le centre de la carte
+      localPitch = 0;
     }
     a.hp = p.hp;
     a.prot = !!p.pr;
@@ -356,6 +376,10 @@ function ingestState(s, phase) {
   }
 
   const me = map.get(myId);
+  if (me && lastPhase !== phase && (phase === "countdown" || phase === "starting")) {
+    localAngle = me.a; // nouvelle manche : je regarde dans la direction de départ
+    localPitch = 0;
+  }
   updatePrediction(phase, me);
   return { map, me };
 }
@@ -562,7 +586,7 @@ function updateTags() {
     const friend = id === myId || (arenaTeamMode && a.team === myTeam);
     el.className = "tg " + (friend ? "friend" : "enemy");
 
-    tagVec.set(a.x, 80, a.y).project(camera);
+    tagVec.set(a.x, (a.z || 0) + 80, a.y).project(camera);
     const hide = id === myId || a.hp <= 0 || tagVec.z > 1;
     el.style.display = hide ? "none" : "";
     if (hide) continue;
@@ -592,6 +616,8 @@ function colliders() {
 // Le serveur confirme où je suis. Je rejoue les commandes qu'il n'a pas encore vues,
 // et je corrige ma position prévue si elle s'est écartée (collision avec l'adversaire, paquet perdu...).
 function updatePrediction(phase, sp) {
+  // Tant que la carte de la partie n'est pas arrivée, on ne prévoit rien : les obstacles seraient ceux de la carte précédente
+  if (currentMapId !== wantedMapId) { predicting = false; return; }
   if (phase !== "playing" || !sp || sp.hp <= 0) { // pas de déplacement : hors manche, ou éliminé en attendant de réapparaître
     predicting = false;
     return;
@@ -602,41 +628,70 @@ function updatePrediction(phase, sp) {
     history = [];
     pred.x = prevPred.x = sp.x;
     pred.y = prevPred.y = sp.y;
+    pred.z = prevPred.z = sp.z || 0;
+    pred.vz = sp.vz || 0; pred.g = sp.g === undefined ? 1 : sp.g;
+    pred.sl = sp.sl || 0; pred.sa = sp.sa || 0; pred.cd = sp.cd || 0;
     stepAcc = 0;
     return;
   }
 
   const r = Physics.reconcile(sp, sp.k, history, obstacles, colliders());
   history = r.pending;
-  const err = Math.hypot(r.pos.x - pred.x, r.pos.y - pred.y);
+  const err = Math.hypot(r.pos.x - pred.x, r.pos.y - pred.y, (r.pos.z - pred.z) * 2);
+  // Les champs de saut et de glissade : on prend toujours ceux du serveur rejoués (ils doivent rester identiques)
+  const syncVertical = () => {
+    pred.vz = r.pos.vz; pred.g = r.pos.g; pred.sl = r.pos.sl; pred.sa = r.pos.sa; pred.cd = r.pos.cd;
+  };
   if (err > 80) { // gros écart : on se recale d'un coup
     pred.x = prevPred.x = r.pos.x;
     pred.y = prevPred.y = r.pos.y;
+    pred.z = prevPred.z = r.pos.z;
+    syncVertical();
   } else if (err > 0.3) { // petit écart : on corrige en douceur
     const dx = (r.pos.x - pred.x) * 0.4;
     const dy = (r.pos.y - pred.y) * 0.4;
-    pred.x += dx; pred.y += dy;
-    prevPred.x += dx; prevPred.y += dy;
+    const dz = (r.pos.z - pred.z) * 0.4;
+    pred.x += dx; pred.y += dy; pred.z += dz;
+    prevPred.x += dx; prevPred.y += dy; prevPred.z += dz;
+    syncVertical();
   }
 }
 
 // Un pas de 1/60 s : j'applique ma commande tout de suite chez moi et je l'envoie au serveur
+// Les touches sont relatives à la caméra (avant = là où je regarde) ; le serveur reçoit un déplacement dans le monde.
+function worldMove(c) {
+  const f = clamp1(c.forward), s = clamp1(c.strafe);
+  const ca = Math.cos(localAngle), sa = Math.sin(localAngle);
+  let wx = f * ca - s * sa;
+  let wy = f * sa + s * ca;
+  // En diagonale (avant + côté), une composante peut dépasser 1 (jusqu'à 1,41). Le serveur borne chaque composante à 1
+  // AVANT de normaliser : si le client appliquait la valeur brute, il avancerait un peu plus vite que le serveur et serait
+  // recalé en permanence. On normalise donc ici : ce qu'on applique est exactement ce qu'on envoie.
+  const len = Math.hypot(wx, wy);
+  if (len > 1) { wx /= len; wy /= len; }
+  return [wx, wy];
+}
+
 function fixedTick(c) {
-  const mx = Math.round(clamp1(c.mx) * 100) / 100;
-  const my = Math.round(clamp1(c.my) * 100) / 100;
+  const [wx, wy] = worldMove(c);
+  const mx = Math.round(wx * 100) / 100;
+  const my = Math.round(wy * 100) / 100;
+  const j = c.jump ? 1 : 0, cr = c.crouch ? 1 : 0;
   seq++;
-  history.push({ s: seq, mx, my });
+  history.push({ s: seq, mx, my, j, c: cr });
   if (history.length > 180) history.shift();
 
   prevPred.x = pred.x;
   prevPred.y = pred.y;
-  Physics.movePlayer(pred, mx, my, obstacles, colliders());
+  prevPred.z = pred.z;
+  Physics.movePlayer(pred, mx, my, obstacles, colliders(), j, cr);
 
   netSend({
     t: "input",
     s: seq,
-    mx, my,
+    mx, my, j, c: cr,
     a: Math.round(localAngle * 1000) / 1000,
+    e: Math.round(aimE * 1000) / 1000,
     f: c.fire ? 1 : 0,
   });
 }
@@ -667,7 +722,7 @@ function bulletsToDraw(view, now) {
   for (const [id, b] of after) {
     if (b[3] === myId) continue;
     const o = before.get(id);
-    out.push(o && view.a !== view.b ? [id, lerp(o[1], b[1], view.k), lerp(o[2], b[2], view.k), b[3], b[4]] : b);
+    out.push(o && view.a !== view.b ? [id, lerp(o[1], b[1], view.k), lerp(o[2], b[2], view.k), b[3], b[4], lerp(o[5], b[5], view.k)] : b);
   }
   for (const [id, o] of before) { // balle disparue entre les deux états : elle reste où elle était
     if (o[3] !== myId && !after.has(id)) out.push(o);
@@ -683,16 +738,19 @@ function bulletsToDraw(view, now) {
     const o = prevBullets.get(b[0]);
     let x = b[1];
     let y = b[2];
+    let z = b[5];
     if (o && ahead > 0) {
       const dx = b[1] - o[1];
       const dy = b[2] - o[2];
-      const len = Math.hypot(dx, dy);
+      const dz = b[5] - o[5];
+      const len = Math.hypot(dx, dy, dz);
       if (len > 0) { // vitesse d'une balle : 10 px par tick = 0,6 px par ms
         x += (dx / len) * 0.6 * ahead;
         y += (dy / len) * 0.6 * ahead;
+        z += (dz / len) * 0.6 * ahead;
       }
     }
-    out.push([b[0], x, y, b[3], b[4]]);
+    out.push([b[0], x, y, b[3], b[4], z]);
   }
   return out;
 }
@@ -740,28 +798,71 @@ gameUi.bannerBtn.addEventListener("click", leaveClicked);
 gameUi.bannerCancel.addEventListener("click", cancelClicked);
 
 // ---------- Visée, caméra, envoi des commandes ----------
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const raycaster = new THREE.Raycaster();
-const aimPoint = new THREE.Vector3();
+// Caméra à la 3e personne : derrière mon personnage, elle tourne avec ma visée (souris ou joystick de droite)
+// et suit sa hauteur (sauts, escaliers, toits). Le viseur est au centre de l'écran.
+const MAX_LOOK = 0.6;       // inclinaison maximale de la visée (radians)
+const AIM_RANGE = 800;      // distance à laquelle les balles croisent le viseur
+const camDir = new THREE.Vector3();
+const camTarget = new THREE.Vector3();
+let focusY = 52;            // hauteur lissée du point que la caméra suit
+let camNear = false;        // vrai quand la caméra est collée à mon personnage (dos à un mur) : je le cache
 
 function updateCamera() {
   const me = avatars.get(myId);
   if (inMatch && me) {
-    // La caméra suit mon personnage. Sur un téléphone en portrait, on monte un peu.
-    const camH = camera.aspect < 1 ? 900 : 640;
-    focus.x += (me.x - focus.x) * 0.12;
-    focus.z += (me.y - focus.z) * 0.12;
-    camera.position.set(focus.x, camH, focus.z + camH * 0.55);
-    camera.lookAt(focus.x, 0, focus.z);
+    setShadowReach(isTouch ? 650 : 800);
+    focus.x = me.x;
+    focus.z = me.y;
+    focusY += ((me.z || 0) + 52 - focusY) * 0.25; // les marches d'escalier ne font pas trembler l'écran
+
+    const cp = Math.cos(localPitch);
+    camDir.set(Math.cos(localAngle) * cp, Math.sin(localPitch), Math.sin(localAngle) * cp);
+    const maxDist = camera.aspect < 1 ? 240 : 170;
+    // Contre un mur, la caméra se rapproche au lieu d'entrer dedans. On cherche le premier obstacle derrière moi, en
+    // regardant à la hauteur où la caméra sera réellement (lift : 26 au-dessus du point suivi, 6 quand elle est collée à moi).
+    const search = (lift) => {
+      for (let d = 10; d <= maxDist; d += 10) {
+        const x = focus.x - camDir.x * d;
+        const y = focus.z - camDir.z * d;
+        const h = Math.max(8, focusY - camDir.y * d + lift);
+        if (Physics.bulletHits(obstacles, x, y, h, 5)) return Math.max(0, d - 12);
+      }
+      return maxDist;
+    };
+    // (Dos au mur, il n'y a presque plus de place : la caméra peut venir très près, et on cache alors mon personnage.
+    //  Elle reste alors à hauteur d'yeux : un linteau de porte est à 64 de haut au plus bas.)
+    let dist = search(26);
+    let lift = 26;
+    if (dist < 50) { lift = 6; dist = Math.min(dist, search(6)); }
+    camNear = dist < 50;
+    camera.position.set(
+      focus.x - camDir.x * dist,
+      Math.max(8, focusY - camDir.y * dist + lift),
+      focus.z - camDir.z * dist
+    );
+    camTarget.copy(camera.position).addScaledVector(camDir, AIM_RANGE);
+    camera.lookAt(camTarget);
+
+    // Inclinaison du tir : les balles partent du canon et passent par le point visé par le viseur
+    const muzzleY = (me.z || 0) + (me.sl > 0 ? 18 : 36);
+    const horiz = Math.hypot(camTarget.x - me.x, camTarget.z - me.y);
+    aimE = Math.max(-0.7, Math.min(0.7, Math.atan2(camTarget.y - muzzleY, Math.max(1, horiz))));
+
+    sun.target.position.set(focus.x, 0, focus.z);
+    sun.position.copy(sun.target.position).addScaledVector(sunDir, 2200);
   } else {
-    // Hors match : la caméra tourne lentement au-dessus de la maison
+    // Hors match : la caméra tourne lentement au-dessus de la carte
+    setShadowReach(WORLD * 0.75);
+    const k = WORLD / 1600;
     lobbyAngle += 0.0015;
     camera.position.set(
-      WORLD / 2 + Math.cos(lobbyAngle) * 450,
-      850,
-      WORLD / 2 + Math.sin(lobbyAngle) * 450
+      WORLD / 2 + Math.cos(lobbyAngle) * 450 * k,
+      850 * k,
+      WORLD / 2 + Math.sin(lobbyAngle) * 450 * k
     );
     camera.lookAt(WORLD / 2, 0, WORLD / 2);
+    sun.target.position.set(WORLD / 2, 0, WORLD / 2);
+    sun.position.copy(sun.target.position).addScaledVector(sunDir, 2200);
   }
   camera.updateMatrixWorld();
 }
@@ -778,6 +879,7 @@ function sendInput(c) {
     mx: 0,
     my: 0,
     a: Math.round(localAngle * 1000) / 1000,
+    e: Math.round(aimE * 1000) / 1000,
     f: c.fire ? 1 : 0,
   };
   const text = JSON.stringify(payload);
@@ -813,15 +915,11 @@ function loop() {
   frameCount++;
 
   if (inMatch && myAvatar) {
-    // Ma visée : joystick de droite, sinon la souris
-    if (c.aimAngle !== null) {
-      localAngle = c.aimAngle;
-    } else if (mouseMoved) {
-      raycaster.setFromCamera(mouseNDC, camera);
-      if (raycaster.ray.intersectPlane(groundPlane, aimPoint)) {
-        localAngle = Math.atan2(aimPoint.z - myAvatar.y, aimPoint.x - myAvatar.x);
-      }
-    }
+    // Ma visée : la souris (verrouillée) ou le joystick de droite tournent la caméra
+    localAngle += c.dyaw;
+    if (localAngle > Math.PI) localAngle -= Math.PI * 2;
+    else if (localAngle < -Math.PI) localAngle += Math.PI * 2;
+    localPitch = Math.max(-MAX_LOOK, Math.min(MAX_LOOK, localPitch + c.dpitch));
 
     if (predicting) {
       // Pendant la manche : un pas de déplacement exactement toutes les 1/60 s, comme le serveur
@@ -850,6 +948,10 @@ function loop() {
         const k = stepAcc / STEP_MS;
         a.x = prevPred.x + (pred.x - prevPred.x) * k;
         a.y = prevPred.y + (pred.y - prevPred.y) * k;
+        a.z = prevPred.z + (pred.z - prevPred.z) * k;
+        a.sl = pred.sl;
+        a.g = pred.g;
+        a.pitch = localPitch;
         a.angle = localAngle;
       } else {
         const pa = view.a.map.get(id) || view.b.map.get(id);
@@ -857,6 +959,10 @@ function loop() {
         if (!pa) return; // pas encore de données pour ce joueur
         a.x = pa.x + (pb.x - pa.x) * view.k;
         a.y = pa.y + (pb.y - pa.y) * view.k;
+        a.z = (pa.z || 0) + ((pb.z || 0) - (pa.z || 0)) * view.k;
+        a.sl = pb.sl || 0;
+        a.g = pb.g === undefined ? 1 : pb.g;
+        a.pitch = pb.e || 0;
         // Grosse différence (début de manche) : pas de glissade à travers la maison
         if (Math.hypot(pb.x - pa.x, pb.y - pa.y) > 120) { a.x = pb.x; a.y = pb.y; }
         jumped = Math.hypot(a.x - prevX, a.y - prevY) > 120;
@@ -871,11 +977,12 @@ function loop() {
       a.vf += (forward - a.vf) * 0.25; // lissé : les jambes ne tremblent pas
       a.vs += (side - a.vs) * 0.25;
       a.char.animate(dt, a.vf, a.vs);
+      a.char.pose(dt, a.g === 0, a.sl > 0, id === myId ? localPitch : a.pitch); // saut, glissade, arme inclinée
 
       a.char.refreshFlash();
       // Un joueur à 0 vie disparaît ; un joueur qui vient d'apparaître clignote (il est protégé)
-      a.mesh.visible = a.hp > 0 && !(a.prot && (frameCount >> 2) & 1);
-      a.mesh.position.set(a.x, 0, a.y);
+      a.mesh.visible = a.hp > 0 && !(a.prot && (frameCount >> 2) & 1) && !(id === myId && camNear);
+      a.mesh.position.set(a.x, a.z || 0, a.y);
       a.mesh.rotation.y = -a.angle;
     });
 
